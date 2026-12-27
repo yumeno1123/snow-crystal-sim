@@ -2,7 +2,7 @@ import { BACKDROP_THEMES } from './presets.js';
 
 export const STORAGE_KEY = 'snow_crystal_atelier_gallery_v1';
 const MAX_ITEMS = 24;
-const MAX_HISTORY_ENTRIES = 200;
+const MAX_HISTORY_ENTRIES = 600;
 const TEMP_MIN = -25;
 const TEMP_MAX = -1;
 const DEFAULT_TEMP = -15;
@@ -17,6 +17,18 @@ function clampFinite(val, min, max, fallback) {
   const num = Number(val);
   if (!Number.isFinite(num)) return fallback;
   return num < min ? min : num > max ? max : num;
+}
+
+function compactHistory(entries, maxEntries) {
+  if (entries.length <= maxEntries) return entries;
+  const result = [];
+  const lastIndex = entries.length - 1;
+  for (let i = 0; i < maxEntries - 1; i++) {
+    const idx = Math.floor((i * lastIndex) / (maxEntries - 1));
+    result.push(entries[idx]);
+  }
+  result.push(entries[lastIndex]);
+  return result;
 }
 
 function sanitizeHistory(rawHistory) {
@@ -34,9 +46,8 @@ function sanitizeHistory(rawHistory) {
       temperature: clampFinite(temperature, TEMP_MIN, TEMP_MAX, DEFAULT_TEMP),
       humidity: clampFinite(humidity, HUMIDITY_MIN, HUMIDITY_MAX, DEFAULT_HUMIDITY),
     });
-    if (cleaned.length >= MAX_HISTORY_ENTRIES) break;
   }
-  return cleaned;
+  return compactHistory(cleaned, MAX_HISTORY_ENTRIES);
 }
 
 function sanitizeItem(raw) {
@@ -161,6 +172,13 @@ export class CrystalGallery {
     return res;
   }
 
+  trimToMaxItems() {
+    if (this.items.length <= MAX_ITEMS) return null;
+    const evicted = this.items[MAX_ITEMS];
+    this.items = this.items.slice(0, MAX_ITEMS);
+    return evicted;
+  }
+
   add(entry) {
     this.load();
 
@@ -183,11 +201,7 @@ export class CrystalGallery {
 
     const prev = this.items.slice();
     this.items.unshift(item);
-    let evicted = null;
-    if (this.items.length > MAX_ITEMS) {
-      evicted = this.items[MAX_ITEMS];
-      this.items = this.items.slice(0, MAX_ITEMS);
-    }
+    const evicted = this.trimToMaxItems();
 
     const res = this.persistOrRollback(prev);
     if (!res.ok) return { ok: false, reason: res.reason };
@@ -215,12 +229,10 @@ export class CrystalGallery {
     const prev = this.items.slice();
     const safeIdx = Math.max(0, Math.min(index, this.items.length));
     this.items.splice(safeIdx, 0, safeItem);
-    if (this.items.length > MAX_ITEMS) {
-      this.items = this.items.slice(0, MAX_ITEMS);
-    }
+    const evicted = this.trimToMaxItems();
     const res = this.persistOrRollback(prev);
     if (!res.ok) return { ok: false, reason: res.reason };
-    return { ok: true };
+    return { ok: true, evicted };
   }
 
   getAll() {

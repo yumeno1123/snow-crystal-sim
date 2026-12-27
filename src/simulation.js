@@ -302,6 +302,8 @@ export class SnowCrystalSimulation {
     this.maxFrozenRadius = 1.0;
     this.frozenCellCount = 1;
     this.isComplete = false;
+    this.lastSteppedTemperature = this.temperature;
+    this.lastSteppedHumidity = this.humidity;
   }
 
   adjustFarFieldVapor(prevTemperature, prevHumidity) {
@@ -323,8 +325,8 @@ export class SnowCrystalSimulation {
   }
 
   setConditions({ temperature, humidity }, { fromReplay = false } = {}) {
-    const prevTemp = this.temperature;
-    const prevHumidity = this.humidity;
+    if (this.isComplete) return;
+
     let changed = false;
 
     if (typeof temperature === 'number') {
@@ -354,15 +356,13 @@ export class SnowCrystalSimulation {
       !fromReplay &&
       this.conditionHistory.length === 0
     ) {
-      this.initialTemperature = this.temperature;
-      this.initialHumidity = this.humidity;
+      // 初期条件変更時は同じシードで水蒸気場ごと初期化し、図鑑再現との一致を保つ
+      this.reset({
+        temperature: this.temperature,
+        humidity: this.humidity,
+        seed: this.seed,
+      });
       return;
-    }
-
-    // 成長途中の環境変化が素直に届くよう、結晶外周より遠方の水蒸気場のみ穏やかに調整
-    // （枝の谷間の拡散の影は壊さず保持する）
-    if (this.stepCount > EARLY_CHANGE_STEP_LIMIT) {
-      this.adjustFarFieldVapor(prevTemp, prevHumidity);
     }
 
     this.wasModifiedMidGrowth = true;
@@ -412,8 +412,25 @@ export class SnowCrystalSimulation {
     return !this.isComplete;
   }
 
+  syncFarFieldVaporIfChanged() {
+    if (
+      this.temperature === this.lastSteppedTemperature &&
+      this.humidity === this.lastSteppedHumidity
+    ) {
+      return;
+    }
+    // 同一ステップ内の連続操作（一時停止中の往復ドラッグ等）は1回に集約して反映し、
+    // 図鑑リプレイと完全に同じ結果になることを保証する
+    if (this.stepCount > EARLY_CHANGE_STEP_LIMIT) {
+      this.adjustFarFieldVapor(this.lastSteppedTemperature, this.lastSteppedHumidity);
+    }
+    this.lastSteppedTemperature = this.temperature;
+    this.lastSteppedHumidity = this.humidity;
+  }
+
   stepOnce() {
     this.applyPendingReplays();
+    this.syncFarFieldVaporIfChanged();
 
     const n = this.cellCount;
     const attached = this.attached;

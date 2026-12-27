@@ -37,6 +37,7 @@ class SnowCrystalApp {
     this.activeThemeId = BACKDROP_THEMES[0].id;
     this.isFocusMode = false;
     this.isExporting = false;
+    this.pendingConditions = null;
     this.rafId = null;
     this.toastTimer = null;
     this.lastDeleted = null;
@@ -168,7 +169,13 @@ class SnowCrystalApp {
       }
       this.lastDeleted = null;
       this.renderGallery();
-      this.showToast('結晶を図鑑に戻しました');
+      if (res.evicted) {
+        this.showToast(
+          `結晶を図鑑に戻しました（上限24件のため最古の「${res.evicted.name}」を整理しました）`
+        );
+      } else {
+        this.showToast('結晶を図鑑に戻しました');
+      }
     });
 
     window.addEventListener('storage', (e) => {
@@ -217,6 +224,23 @@ class SnowCrystalApp {
   }
 
   handleConditionInput(partial) {
+    if (this.sim.isComplete) {
+      const base = this.pendingConditions || {
+        temperature: this.sim.temperature,
+        humidity: this.sim.humidity,
+      };
+      this.pendingConditions = {
+        temperature:
+          typeof partial.temperature === 'number' ? partial.temperature : base.temperature,
+        humidity: typeof partial.humidity === 'number' ? partial.humidity : base.humidity,
+      };
+      this.updateSliderLabels(
+        this.pendingConditions.temperature,
+        this.pendingConditions.humidity
+      );
+      return;
+    }
+
     this.sim.setConditions(partial);
     this.activePresetId = 'custom';
     this.updateActivePresetUI();
@@ -225,12 +249,13 @@ class SnowCrystalApp {
   }
 
   startSimulation(conditions, presetId = null) {
+    this.pendingConditions = null;
     if (presetId !== null) {
       this.activePresetId = presetId;
     }
     this.sim.reset(conditions);
+    this.syncSlidersFromSim();
     if (presetId !== null) {
-      this.syncSlidersFromSim();
       this.updateActivePresetUI();
     }
     this.isPlaying = true;
@@ -251,11 +276,16 @@ class SnowCrystalApp {
 
   resetCrystal(newSeed = true) {
     const seed = newSeed ? createRandomSeed() : this.sim.seed;
-    this.startSimulation({
-      temperature: this.sim.temperature,
-      humidity: this.sim.humidity,
-      seed,
-    });
+    const hasPending = this.pendingConditions !== null;
+    const target = this.pendingConditions || this.sim;
+    this.startSimulation(
+      {
+        temperature: target.temperature,
+        humidity: target.humidity,
+        seed,
+      },
+      hasPending ? 'custom' : null
+    );
   }
 
   togglePlay() {
@@ -298,9 +328,7 @@ class SnowCrystalApp {
     this.updateSliderLabels();
   }
 
-  updateSliderLabels() {
-    const t = this.sim.temperature;
-    const h = this.sim.humidity;
+  updateSliderLabels(t = this.sim.temperature, h = this.sim.humidity) {
     this.els.tempValue.textContent = `${t.toFixed(1)}℃`;
     this.els.tempDesc.textContent = describeTemperature(t);
     this.els.humidityValue.textContent = `${h}%`;
@@ -394,19 +422,32 @@ class SnowCrystalApp {
     if (this.isExporting) return;
     this.isExporting = true;
 
+    const wasPlaying = this.isPlaying;
+    this.stopLoop();
+
     const exportButtons = [this.els.exportPngBtn, this.els.focusPngBtn];
     for (const btn of exportButtons) {
       btn.disabled = true;
       btn.textContent = '書き出し中…';
     }
 
-    window.setTimeout(() => {
+    window.setTimeout(async () => {
+      let objectUrl = null;
       try {
-        const dataUrl = this.renderer.exportHighResPng(this.sim, 1400);
+        const result = await this.renderer.exportHighResPngBlob(this.sim, 1400);
         const link = document.createElement('a');
-        const tStr = Math.abs(this.sim.temperature).toFixed(1).replace('.', 'p');
+        const tempVal = this.sim.temperature;
+        const signPrefix = tempVal < 0 ? 'm' : '';
+        const tStr = `${signPrefix}${Math.abs(tempVal).toFixed(1).replace('.', 'p')}`;
         link.download = `snow-crystal_${tStr}C_${this.sim.humidity}pct_${this.sim.seed}.png`;
-        link.href = dataUrl;
+
+        if (typeof result === 'string') {
+          link.href = result;
+        } else {
+          objectUrl = URL.createObjectURL(result);
+          link.href = objectUrl;
+        }
+
         document.body.appendChild(link);
         link.click();
         link.remove();
@@ -414,10 +455,17 @@ class SnowCrystalApp {
       } catch {
         this.showToast('画像の書き出しに失敗しました。もう一度お試しください。');
       } finally {
+        if (objectUrl) {
+          const urlToRevoke = objectUrl;
+          window.setTimeout(() => URL.revokeObjectURL(urlToRevoke), 10000);
+        }
         this.isExporting = false;
         for (const btn of exportButtons) {
           btn.disabled = false;
           btn.textContent = 'PNG保存';
+        }
+        if (wasPlaying && this.isPlaying && !this.sim.isComplete) {
+          this.scheduleLoop();
         }
       }
     }, 20);

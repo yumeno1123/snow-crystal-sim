@@ -659,6 +659,7 @@ body.focus-mode .focus-dock {
   border: 1px solid var(--border-subtle);
   backdrop-filter: blur(10px);
   z-index: 30;
+  width: max-content;
   max-width: calc(100vw - 24px);
 }
 
@@ -682,6 +683,7 @@ body.focus-mode .focus-dock {
   pointer-events: none;
   transition: opacity 0.2s ease, transform 0.2s ease;
   z-index: 40;
+  width: max-content;
   max-width: calc(100vw - 32px);
 }
 
@@ -726,6 +728,14 @@ body.focus-mode .toast {
 
   #btn-play-toggle {
     grid-column: 1 / -1;
+  }
+
+  body.focus-mode .app-shell {
+    padding-bottom: 148px;
+  }
+
+  body.focus-mode .toast {
+    bottom: 140px;
   }
 }
 

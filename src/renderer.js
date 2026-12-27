@@ -612,14 +612,60 @@ export class SnowCrystalRenderer {
     return thumbCanvas.toDataURL('image/jpeg', 0.84);
   }
 
-  exportHighResPng(sim, size = 1400) {
+  renderExportCanvas(sim, size) {
     const exportCanvas = document.createElement('canvas');
     exportCanvas.width = size;
     exportCanvas.height = size;
-    const eCtx = exportCanvas.getContext('2d');
-    const imgData = eCtx.createImageData(size, size);
-    this.renderToImageData(sim, imgData, size);
-    eCtx.putImageData(imgData, 0, 0);
-    return exportCanvas.toDataURL('image/png');
+    try {
+      const eCtx = exportCanvas.getContext('2d');
+      const imgData = eCtx.createImageData(size, size);
+      this.renderToImageData(sim, imgData, size);
+      eCtx.putImageData(imgData, 0, 0);
+      return exportCanvas;
+    } catch (err) {
+      exportCanvas.width = 0;
+      exportCanvas.height = 0;
+      throw err;
+    }
+  }
+
+  exportHighResPng(sim, size = 1400) {
+    const exportCanvas = this.renderExportCanvas(sim, size);
+    try {
+      return exportCanvas.toDataURL('image/png');
+    } finally {
+      exportCanvas.width = 0;
+      exportCanvas.height = 0;
+    }
+  }
+
+  exportHighResPngBlob(sim, size = 1400) {
+    const exportCanvas = this.renderExportCanvas(sim, size);
+    const cleanup = () => {
+      exportCanvas.width = 0;
+      exportCanvas.height = 0;
+    };
+
+    return new Promise((resolve, reject) => {
+      if (typeof exportCanvas.toBlob === 'function') {
+        exportCanvas.toBlob((blob) => {
+          cleanup();
+          if (blob) {
+            resolve(blob);
+          } else {
+            reject(new Error('PNGデータの生成に失敗しました'));
+          }
+        }, 'image/png');
+        return;
+      }
+      try {
+        const dataUrl = exportCanvas.toDataURL('image/png');
+        cleanup();
+        resolve(dataUrl);
+      } catch (err) {
+        cleanup();
+        reject(err);
+      }
+    });
   }
 }
