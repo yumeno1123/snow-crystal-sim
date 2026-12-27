@@ -228,3 +228,30 @@ test('#4 #6 #7 #8 #9 README整合・PNG連打ガード・ショートカット�
   assert.match(mainJs, /cancelAnimationFrame/);
   assert.match(mainJs, /if \(this\.isPlaying && !this\.sim\.isComplete\) \{\s*this\.scheduleLoop\(\);/s);
 });
+
+test('#10 Gravner-Griffeath物理エンジンで全6プリセットと極端条件が破綻なく豊かに成長する', () => {
+  const sim = new SnowCrystalSimulation(152);
+  for (const preset of PRESETS) {
+    sim.reset({
+      temperature: preset.temperature,
+      humidity: preset.humidity,
+      seed: preset.seed,
+    });
+    while (!sim.isComplete) sim.step(20);
+    assert.equal(sim.isComplete, true, `${preset.name}が完了すること`);
+    assert.ok(sim.maxFrozenRadius >= 75, `${preset.name}が十分なサイズまで育つこと (maxR=${sim.maxFrozenRadius})`);
+    assert.ok(sim.frozenCellCount >= 1000, `${preset.name}に十分な氷セルがあること`);
+  }
+
+  for (const [t, h] of [
+    [-1, 20],
+    [-1, 100],
+    [-25, 20],
+    [-25, 100],
+  ]) {
+    sim.reset({ temperature: t, humidity: h, seed: 55555 });
+    while (!sim.isComplete) sim.step(20);
+    assert.equal(sim.isComplete, true);
+    assert.ok(sim.maxFrozenRadius >= 55, `極端条件(${t}℃, ${h}%)で停滞しないこと`);
+  }
+});

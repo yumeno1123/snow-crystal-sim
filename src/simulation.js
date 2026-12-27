@@ -1,14 +1,14 @@
 const SQRT3_HALF = Math.sqrt(3) / 2;
 const TEMP_MIN = -25;
 const TEMP_MAX = -1;
-const DEFAULT_TEMP = -15.0;
+const DEFAULT_TEMP = -14.5;
 const HUMIDITY_MIN = 20;
 const HUMIDITY_MAX = 100;
-const DEFAULT_HUMIDITY = 84;
-const DEFAULT_SEED = 15084;
+const DEFAULT_HUMIDITY = 76;
+const DEFAULT_SEED = 14576;
 const EARLY_CHANGE_STEP_LIMIT = 10;
-const STOP_MARGIN = 6;
-const MAX_STEPS = 2200;
+const STOP_MARGIN = 7;
+const MAX_STEPS = 4200;
 const HEX_DIRS = [
   [1, 0],
   [0, 1],
@@ -21,6 +21,17 @@ const HEX_DIRS = [
 function clamp(v, min, max, fallback = min) {
   if (!Number.isFinite(v)) return fallback;
   return v < min ? min : v > max ? max : v;
+}
+
+function sumNeighbors(arr, neighbors, base) {
+  return (
+    arr[neighbors[base]] +
+    arr[neighbors[base + 1]] +
+    arr[neighbors[base + 2]] +
+    arr[neighbors[base + 3]] +
+    arr[neighbors[base + 4]] +
+    arr[neighbors[base + 5]]
+  );
 }
 
 function normalizeConditionHistory(history) {
@@ -56,58 +67,91 @@ function mulberry32(seed) {
 
 /**
  * 気温（-25℃〜-1℃）と水蒸気量（20%〜100%）から
- * Reiter系拡散・凍結モデルの物理パラメータを計算する。
+ * Gravner-Griffeath（2008）雪結晶成長モデルの物理パラメータを計算する。
+ * 近傍氷セル数に応じた付着しきい値（beta / alpha / theta）と
+ * 擬似液体境界層の凍結・再蒸発（kappa / mu / gamma）により、
+ * 直線的な六角ファセット・鋭い60度副枝・内部の筋と年輪を自然に生成する。
  */
 export function computeGrowthParams(temperature, humidity) {
   const t = clamp(temperature, TEMP_MIN, TEMP_MAX, DEFAULT_TEMP);
   const h = clamp(humidity, HUMIDITY_MIN, HUMIDITY_MAX, DEFAULT_HUMIDITY);
   const hNorm = (h - HUMIDITY_MIN) / (HUMIDITY_MAX - HUMIDITY_MIN); // 0..1
 
-  // 気温帯ごとの特性（中谷ダイヤグラムに準拠）
-  const dendritePeak = Math.exp(-Math.pow((t + 15.0) / 4.2, 2));
-  const needlePeak = Math.exp(-Math.pow((t + 7.2) / 2.2, 2));
-  const warmPlatePeak = Math.exp(-Math.pow((t + 2.2) / 2.3, 2));
-  const coldPlatePeak = Math.exp(-Math.pow((t + 23.0) / 3.0, 2));
+  // 中谷ダイヤグラムに基づく気温帯特性
+  const dendritePeak = Math.exp(-Math.pow((t + 15.2) / 3.8, 2)); // -15℃帯: 樹枝・羊歯
+  const slenderPeak = Math.exp(-Math.pow((t + 7.5) / 2.4, 2));   // -7.5℃帯: 細星
+  const warmPlatePeak = Math.exp(-Math.pow((t + 2.5) / 2.6, 2)); // -2.5℃帯: 宝石六角板
+  const coldPlatePeak = Math.exp(-Math.pow((t + 22.5) / 3.5, 2));// -22.5℃帯: 低温複層星板
 
-  // 背景水蒸気密度 beta: 高いほど枝分かれが豊かに速く育つ
-  const baseBeta = 0.34 + hNorm * 0.50;
+  // 背景水蒸気密度 rho
+  const rho = clamp(
+    0.58 + hNorm * 0.22 + dendritePeak * 0.04 + warmPlatePeak * 0.04 + coldPlatePeak * 0.03,
+    0.56,
+    0.85
+  );
+
+  // 1〜2近傍（平面・角）の付着しきい値 beta: 高いほど直線的な六角ファセットが際立つ
   const beta = clamp(
-    baseBeta + dendritePeak * 0.05 - warmPlatePeak * 0.05 - coldPlatePeak * 0.03,
-    0.31,
-    0.92
+    1.98 -
+      hNorm * 0.62 -
+      dendritePeak * 0.14 -
+      slenderPeak * 0.08 +
+      warmPlatePeak * 0.14 +
+      coldPlatePeak * 0.12,
+    1.18,
+    2.08
   );
 
-  // 拡散係数 halfAlpha (安定域 0.28..0.82)
-  const halfAlpha = clamp(
-    0.42 + dendritePeak * 0.34 + needlePeak * 0.14 - warmPlatePeak * 0.12 + hNorm * 0.08,
-    0.28,
-    0.82
+  // 3近傍（くぼみ）の付着しきい値 alpha
+  const alpha = clamp(
+    0.018 + hNorm * 0.11 + dendritePeak * 0.035 + slenderPeak * 0.042 - warmPlatePeak * 0.025,
+    0.012,
+    0.19
   );
 
-  // 付着・直接凍結量 gamma: 低いほど繊細な樹枝、高いほど満ちた板状
-  const gamma = clamp(
-    0.0006 +
-      warmPlatePeak * 0.016 +
-      coldPlatePeak * 0.011 +
-      (1 - hNorm) * 0.0085 -
-      dendritePeak * 0.0042 -
-      needlePeak * 0.0038,
-    0.00045,
-    0.028
+  // 3近傍の局所蒸気しきい値 theta: 高いほど板の内側が素早く埋まり、低いほど繊細な透かしが残る
+  const theta = clamp(
+    0.105 -
+      hNorm * 0.075 -
+      dendritePeak * 0.016 -
+      slenderPeak * 0.016 +
+      warmPlatePeak * 0.065 +
+      coldPlatePeak * 0.030,
+    0.014,
+    0.18
   );
 
-  // 細星（-7℃前後）での主軸方向の伸びやすさ
-  const axialBoost = needlePeak * (0.0045 + hNorm * 0.006);
+  // 直接凍結率 kappa: 板・扇状で高めると美しい内部年輪とリブが形成される
+  const kappa = clamp(
+    0.030 - hNorm * 0.024 + warmPlatePeak * 0.020 + coldPlatePeak * 0.012,
+    0.0025,
+    0.052
+  );
 
-  return { beta, halfAlpha, gamma, axialBoost };
+  // 境界蒸発率 mu: 高いほど拡散の影が強調され、6本枝の谷間が深く削れる
+  const mu = clamp(
+    0.014 +
+      hNorm * 0.036 +
+      slenderPeak * 0.038 +
+      dendritePeak * 0.014 -
+      warmPlatePeak * 0.014 -
+      coldPlatePeak * 0.008,
+    0.004,
+    0.088
+  );
+
+  // 結晶表面の微小再蒸発 gamma
+  const gamma = clamp(0.00006 + (1 - hNorm) * 0.00014, 0.00004, 0.00024);
+
+  return { rho, beta, alpha, theta, kappa, mu, gamma };
 }
 
 /**
- * 1/12対称の六角格子（0 <= r <= q）を用いた雪の結晶成長エンジン。
- * 厳密な6回対称・鏡映対称を保ちつつ、スマホでも軽快に高解像度成長する。
+ * 1/12対称の六角格子（0 <= r <= q）を用いた
+ * Gravner-Griffeath（2008）方式の雪結晶成長エンジン。
  */
 export class SnowCrystalSimulation {
-  constructor(radius = 112) {
+  constructor(radius = 152) {
     this.radius = radius;
     this.stride = radius + 3;
     this.lookup = new Int32Array(this.stride * this.stride);
@@ -117,7 +161,6 @@ export class SnowCrystalSimulation {
     const rs = [];
     const dists = [];
     const isBoundary = [];
-    const axialFactor = [];
 
     for (let q = 0; q <= radius + 1; q++) {
       for (let r = 0; r <= q; r++) {
@@ -131,9 +174,6 @@ export class SnowCrystalSimulation {
           rs.push(r);
           dists.push(dist);
           isBoundary.push(dist >= radius - 0.6 ? 1 : 0);
-          // 0°軸（r=0）に近いほど1.0、30°軸（r=q）に近いほど0.0
-          const ratio = q === 0 ? 1 : 1 - r / q;
-          axialFactor.push(Math.pow(ratio, 3));
         }
       }
     }
@@ -143,7 +183,6 @@ export class SnowCrystalSimulation {
     this.rCoords = new Int16Array(rs);
     this.dists = new Float32Array(dists);
     this.isBoundary = new Uint8Array(isBoundary);
-    this.axialFactor = new Float32Array(axialFactor);
 
     // 各セルの6近傍インデックスを事前計算
     this.neighbors = new Int32Array(this.cellCount * 6);
@@ -159,10 +198,13 @@ export class SnowCrystalSimulation {
       }
     }
 
-    this.mass = new Float32Array(this.cellCount);
-    this.massNext = new Float32Array(this.cellCount);
-    this.u = new Float32Array(this.cellCount);
-    this.receptive = new Uint8Array(this.cellCount);
+    // Gravner-Griffeath 4状態場
+    this.attached = new Uint8Array(this.cellCount);     // a: 凍結フラグ (0/1)
+    this.neighborCount = new Uint8Array(this.cellCount);// 作業用: 隣接凍結数
+    this.boundaryMass = new Float32Array(this.cellCount);// b: 境界擬似液体質量
+    this.crystalMass = new Float32Array(this.cellCount); // c: 結晶氷質量（内部の筋・段差）
+    this.vapor = new Float32Array(this.cellCount);       // d: 拡散水蒸気密度
+    this.vaporNext = new Float32Array(this.cellCount);
 
     this.temperature = DEFAULT_TEMP;
     this.humidity = DEFAULT_HUMIDITY;
@@ -177,6 +219,13 @@ export class SnowCrystalSimulation {
     this.replayIndex = 0;
 
     this.reset({ temperature: this.temperature, humidity: this.humidity, seed: this.seed });
+  }
+
+  /**
+   * 結晶氷の質量配列（テスト・外部参照向けの互換エイリアス）
+   */
+  get mass() {
+    return this.crystalMass;
   }
 
   /**
@@ -232,15 +281,22 @@ export class SnowCrystalSimulation {
       rng() * Math.PI * 2,
     ];
     this.waveFreqs = [
-      0.018 + rng() * 0.016,
-      0.043 + rng() * 0.025,
-      0.095 + rng() * 0.035,
+      0.0045 + rng() * 0.0045,
+      0.011 + rng() * 0.008,
+      0.025 + rng() * 0.014,
     ];
-    this.waveAmp = 0.022 + rng() * 0.025;
+    this.waveAmp = 0.55 + rng() * 0.45;
 
-    const { beta } = computeGrowthParams(this.temperature, this.humidity);
-    this.mass.fill(beta);
-    this.mass[0] = 1.0; // 中心の氷の核
+    const { rho } = computeGrowthParams(this.temperature, this.humidity);
+    this.attached.fill(0);
+    this.boundaryMass.fill(0);
+    this.crystalMass.fill(0);
+    this.vapor.fill(rho);
+
+    // 中心の氷の核
+    this.attached[0] = 1;
+    this.crystalMass[0] = 1.0;
+    this.vapor[0] = 0;
 
     this.stepCount = 0;
     this.maxFrozenRadius = 1.0;
@@ -248,8 +304,29 @@ export class SnowCrystalSimulation {
     this.isComplete = false;
   }
 
+  adjustFarFieldVapor(prevTemperature, prevHumidity) {
+    const prevParams = computeGrowthParams(prevTemperature, prevHumidity);
+    const nextParams = computeGrowthParams(this.temperature, this.humidity);
+    const ratio = nextParams.rho / Math.max(0.1, prevParams.rho);
+    const scale = 0.45 + 0.55 * ratio;
+    const thresholdR = this.maxFrozenRadius + 5;
+    const n = this.cellCount;
+    const attached = this.attached;
+    const dists = this.dists;
+    const vapor = this.vapor;
+
+    for (let i = 0; i < n; i++) {
+      if (!attached[i] && dists[i] > thresholdR) {
+        vapor[i] = clamp(vapor[i] * scale, 0.25, 0.92, nextParams.rho);
+      }
+    }
+  }
+
   setConditions({ temperature, humidity }, { fromReplay = false } = {}) {
+    const prevTemp = this.temperature;
+    const prevHumidity = this.humidity;
     let changed = false;
+
     if (typeof temperature === 'number') {
       const nextT = clamp(temperature, TEMP_MIN, TEMP_MAX, this.temperature);
       if (nextT !== this.temperature) {
@@ -282,6 +359,12 @@ export class SnowCrystalSimulation {
       return;
     }
 
+    // 成長途中の環境変化が素直に届くよう、結晶外周より遠方の水蒸気場のみ穏やかに調整
+    // （枝の谷間の拡散の影は壊さず保持する）
+    if (this.stepCount > EARLY_CHANGE_STEP_LIMIT) {
+      this.adjustFarFieldVapor(prevTemp, prevHumidity);
+    }
+
     this.wasModifiedMidGrowth = true;
     const entry = {
       step: this.stepCount,
@@ -296,6 +379,31 @@ export class SnowCrystalSimulation {
     }
   }
 
+  applyPendingReplays() {
+    while (
+      this.replayIndex < this.replayQueue.length &&
+      this.replayQueue[this.replayIndex].step <= this.stepCount
+    ) {
+      this.setConditions(this.replayQueue[this.replayIndex++], { fromReplay: true });
+    }
+  }
+
+  computeStepParams() {
+    const params = computeGrowthParams(this.temperature, this.humidity);
+    // シード由来の緩やかな雲層のゆらぎ（6回対称を保ちつつ年輪や一期一会の個性を生む）
+    const tStep = this.stepCount + 1;
+    const wave =
+      Math.sin(tStep * this.waveFreqs[0] + this.wavePhases[0]) * 0.55 +
+      Math.sin(tStep * this.waveFreqs[1] + this.wavePhases[1]) * 0.30 +
+      Math.sin(tStep * this.waveFreqs[2] + this.wavePhases[2]) * 0.15;
+
+    return {
+      ...params,
+      rho: clamp(params.rho + wave * 0.045 * this.waveAmp, 0.50, 0.88, params.rho),
+      beta: clamp(params.beta - wave * 0.11 * this.waveAmp, 1.12, 2.18, params.beta),
+    };
+  }
+
   step(iterations = 1) {
     for (let iter = 0; iter < iterations; iter++) {
       if (this.isComplete) return false;
@@ -305,124 +413,126 @@ export class SnowCrystalSimulation {
   }
 
   stepOnce() {
+    this.applyPendingReplays();
+
     const n = this.cellCount;
-    const mass = this.mass;
-    const massNext = this.massNext;
-    const u = this.u;
-    const receptive = this.receptive;
+    const attached = this.attached;
+    const neighborCount = this.neighborCount;
+    const boundaryMass = this.boundaryMass;
+    const crystalMass = this.crystalMass;
+    const vapor = this.vapor;
+    const vaporNext = this.vaporNext;
     const neighbors = this.neighbors;
     const isBoundary = this.isBoundary;
     const dists = this.dists;
-    const axialFactor = this.axialFactor;
 
-    // 再現モード時は記録されたステップで条件変更を自動適用
-    while (
-      this.replayIndex < this.replayQueue.length &&
-      this.replayQueue[this.replayIndex].step <= this.stepCount
-    ) {
-      this.setConditions(this.replayQueue[this.replayIndex++], { fromReplay: true });
-    }
+    const { rho, beta, alpha, theta, kappa, mu, gamma } = this.computeStepParams();
+    const oneMinusKappa = 1 - kappa;
+    const oneMinusMu = 1 - mu;
+    const oneMinusGamma = 1 - gamma;
 
-    const params = computeGrowthParams(this.temperature, this.humidity);
-
-    // シード由来の緩やかな雲のゆらぎ（6回対称を保ちつつ一期一会の模様を作る）
-    const tStep = this.stepCount;
-    const wave =
-      Math.sin(tStep * this.waveFreqs[0] + this.wavePhases[0]) * 0.55 +
-      Math.sin(tStep * this.waveFreqs[1] + this.wavePhases[1]) * 0.30 +
-      Math.sin(tStep * this.waveFreqs[2] + this.wavePhases[2]) * 0.15;
-
-    const betaTarget = clamp(params.beta + wave * this.waveAmp, 0.30, 0.94);
-    const halfAlpha = params.halfAlpha;
-    const baseGamma = params.gamma;
-    const axialBoost = params.axialBoost;
-    const relaxRate = 0.015;
-
-    // 1. 凍結済み・隣接セル（receptive）と拡散する水蒸気（u）を分離
+    // 1. 拡散（結晶表面では水蒸気が反射し、外縁から一定密度 rho が供給される）
     for (let i = 0; i < n; i++) {
       if (isBoundary[i]) {
-        receptive[i] = 0;
-        u[i] = betaTarget;
+        vaporNext[i] = rho;
         continue;
       }
-      const m = mass[i];
-      if (m >= 1.0) {
-        receptive[i] = 1;
-        u[i] = 0;
+      if (attached[i]) {
+        vaporNext[i] = 0;
         continue;
       }
+      const di = vapor[i];
       const base = i * 6;
-      if (
-        mass[neighbors[base]] >= 1.0 ||
-        mass[neighbors[base + 1]] >= 1.0 ||
-        mass[neighbors[base + 2]] >= 1.0 ||
-        mass[neighbors[base + 3]] >= 1.0 ||
-        mass[neighbors[base + 4]] >= 1.0 ||
-        mass[neighbors[base + 5]] >= 1.0
-      ) {
-        receptive[i] = 1;
-        u[i] = 0;
-      } else {
-        receptive[i] = 0;
-        u[i] = m;
+      const n0 = neighbors[base];
+      const n1 = neighbors[base + 1];
+      const n2 = neighbors[base + 2];
+      const n3 = neighbors[base + 3];
+      const n4 = neighbors[base + 4];
+      const n5 = neighbors[base + 5];
+      const sum =
+        di +
+        (attached[n0] ? di : vapor[n0]) +
+        (attached[n1] ? di : vapor[n1]) +
+        (attached[n2] ? di : vapor[n2]) +
+        (attached[n3] ? di : vapor[n3]) +
+        (attached[n4] ? di : vapor[n4]) +
+        (attached[n5] ? di : vapor[n5]);
+      vaporNext[i] = sum * (1 / 7);
+    }
+
+    // 2. 凍結（結晶に隣接する境界セルで水蒸気が擬似液体層 b と結晶核 c へ移動）
+    for (let i = 0; i < n; i++) {
+      if (attached[i]) {
+        neighborCount[i] = 255;
+        continue;
+      }
+      if (isBoundary[i]) {
+        neighborCount[i] = 0;
+        continue;
+      }
+      const cnt = sumNeighbors(attached, neighbors, i * 6);
+      neighborCount[i] = cnt;
+      if (cnt > 0) {
+        const di = vaporNext[i];
+        boundaryMass[i] += oneMinusKappa * di;
+        crystalMass[i] += kappa * di;
+        vaporNext[i] = 0;
       }
     }
 
-    // 2. 拡散と凍結付着を更新
+    // 3. 付着（隣接氷セル数に応じたファセット成長）＆ 4. 融解・再蒸発
     let maxR = this.maxFrozenRadius;
-    let frozenCount = 0;
-    const stopRadius = this.radius - STOP_MARGIN;
+    let frozenCount = this.frozenCellCount;
 
     for (let i = 0; i < n; i++) {
-      if (isBoundary[i]) {
-        massNext[i] = betaTarget;
-        continue;
-      }
+      const cnt = neighborCount[i];
+      if (cnt === 255 || cnt === 0) continue;
 
-      const base = i * 6;
-      const avgU =
-        (u[neighbors[base]] +
-          u[neighbors[base + 1]] +
-          u[neighbors[base + 2]] +
-          u[neighbors[base + 3]] +
-          u[neighbors[base + 4]] +
-          u[neighbors[base + 5]]) *
-        (1 / 6);
-
-      let nextVal;
-      if (receptive[i]) {
-        const cellGamma = baseGamma + axialBoost * axialFactor[i];
-        nextVal = mass[i] + cellGamma + halfAlpha * avgU;
+      let shouldAttach = false;
+      const bi = boundaryMass[i];
+      if (cnt === 1 || cnt === 2) {
+        shouldAttach = bi >= beta;
+      } else if (cnt === 3) {
+        shouldAttach =
+          bi >= 1.0 || (bi >= alpha && sumNeighbors(vaporNext, neighbors, i * 6) < theta);
       } else {
-        const diffused = u[i] + halfAlpha * (avgU - u[i]);
-        // 成長途中の湿度変更が自然に浸透するよう穏やかに追従
-        nextVal = diffused + (betaTarget - diffused) * relaxRate;
+        shouldAttach = true;
       }
 
-      massNext[i] = nextVal;
-
-      if (nextVal >= 1.0) {
+      if (shouldAttach) {
+        attached[i] = 1;
+        crystalMass[i] += bi;
+        boundaryMass[i] = 0;
         frozenCount++;
         const d = dists[i];
         if (d > maxR) maxR = d;
+      } else {
+        const ci = crystalMass[i];
+        vaporNext[i] = mu * bi + gamma * ci;
+        boundaryMass[i] = oneMinusMu * bi;
+        crystalMass[i] = oneMinusGamma * ci;
       }
     }
 
     // バッファ入れ替え
-    this.mass = massNext;
-    this.massNext = mass;
+    this.vapor = vaporNext;
+    this.vaporNext = vapor;
     this.stepCount++;
     this.maxFrozenRadius = maxR;
     this.frozenCellCount = frozenCount;
 
     // 観察フレームの余白を残して美しく完了
+    const stopRadius = this.radius - STOP_MARGIN;
     if (maxR >= stopRadius || this.stepCount >= MAX_STEPS) {
       this.isComplete = true;
     }
   }
 
   getProgress() {
-    const target = this.radius - STOP_MARGIN;
-    return clamp(this.maxFrozenRadius / target, 0, 1);
+    if (this.isComplete) return 1;
+    const target = Math.max(1, this.radius - STOP_MARGIN);
+    const radiusProg = clamp(this.maxFrozenRadius / target, 0, 1);
+    const stepProg = clamp(this.stepCount / MAX_STEPS, 0, 0.98);
+    return Math.max(radiusProg, stepProg * 0.92);
   }
 }

@@ -11,9 +11,9 @@ import { SnowCrystalRenderer } from './renderer.js';
 import { CrystalGallery, STORAGE_KEY } from './gallery.js';
 
 const SPEED_STEPS = {
-  slow: 1,
-  normal: 3,
-  fast: 8,
+  slow: 4,
+  normal: 12,
+  fast: 28,
 };
 
 function syncToggleGroup(buttons, activeValue, dataKey) {
@@ -26,9 +26,9 @@ function syncToggleGroup(buttons, activeValue, dataKey) {
 
 class SnowCrystalApp {
   constructor() {
-    this.sim = new SnowCrystalSimulation(112);
+    this.sim = new SnowCrystalSimulation(152);
     this.canvas = document.getElementById('crystal-canvas');
-    this.renderer = new SnowCrystalRenderer(this.canvas, 460);
+    this.renderer = new SnowCrystalRenderer(this.canvas, 520);
     this.gallery = new CrystalGallery();
 
     this.isPlaying = true;
@@ -346,8 +346,9 @@ class SnowCrystalApp {
     if (this.sim.wasModifiedMidGrowth) return '変化結晶';
     const t = this.sim.temperature;
     const h = this.sim.humidity;
-    if (t >= -4) return '六角板';
+    if (t >= -4.5) return '六角板';
     if (t >= -10) return '細星結晶';
+    if (t <= -20) return '複層星板';
     if (h >= 75) return '樹枝状結晶';
     if (h >= 50) return '扇状星板';
     return '雪の結晶';

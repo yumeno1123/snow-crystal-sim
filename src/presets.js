@@ -3,16 +3,16 @@ export const PRESETS = [
     id: 'dendrite',
     name: '樹枝状',
     subtitle: '王道の星形',
-    description: '−15℃前後の湿った雲で育つ、枝分かれ豊かな定番の星形結晶です。',
-    temperature: -15.0,
-    humidity: 84,
-    seed: 15084,
+    description: '−15℃前後の湿った雲で育つ、鋭い60度の枝分かれが美しい定番の星形結晶です。',
+    temperature: -14.5,
+    humidity: 76,
+    seed: 14576,
   },
   {
     id: 'plate',
     name: '六角板',
-    subtitle: '宝石のような板',
-    description: '水蒸気が控えめな環境でゆっくり育つ、幾何学模様の美しい六角板です。',
+    subtitle: '宝石の角柱板',
+    description: '水蒸気が控えめな環境でゆっくり育つ、透明な年輪模様を宿す六角板です。',
     temperature: -2.5,
     humidity: 36,
     seed: 2536,
@@ -20,29 +20,38 @@ export const PRESETS = [
   {
     id: 'sectored',
     name: '扇状星板',
-    subtitle: '華やかな花形',
-    description: '六角の先端が花びらや扇のように広がる、装飾性の高い結晶です。',
+    subtitle: '花びらの彫刻',
+    description: '六角の先端が宝石のように切り立った扇形に広がる、華やかな結晶です。',
     temperature: -12.5,
-    humidity: 60,
-    seed: 12560,
+    humidity: 54,
+    seed: 12554,
   },
   {
     id: 'needle-star',
     name: '細星',
     subtitle: '凛とした六花',
-    description: '−7℃前後の空気で鋭く伸びる、細身で繊細な6本線の結晶です。',
+    description: '−7.5℃前後の空気で細く鋭く伸び、枝の間に深い余白が生まれる結晶です。',
     temperature: -7.5,
-    humidity: 72,
-    seed: 7572,
+    humidity: 76,
+    seed: 7576,
   },
   {
     id: 'fern',
     name: '羊歯状',
-    subtitle: '緻密な枝ぶり',
-    description: 'たっぷりの水蒸気で小さな副枝が次々と広がる、繊細なレース状の結晶です。',
-    temperature: -16.5,
-    humidity: 93,
-    seed: 16593,
+    subtitle: '緻密なレース',
+    description: 'たっぷりの水蒸気で極細の副枝がびっしり広がる、繊細なシダ状の結晶です。',
+    temperature: -16.0,
+    humidity: 96,
+    seed: 16096,
+  },
+  {
+    id: 'cold-plate',
+    name: '複層星板',
+    subtitle: '年輪と星核',
+    description: '−22℃の冷たい空で育つ、幾重もの六角段差と中心の星模様が輝く大型の板結晶です。',
+    temperature: -22.5,
+    humidity: 60,
+    seed: 22560,
   },
 ];
 
@@ -50,49 +59,55 @@ export const BACKDROP_THEMES = [
   {
     id: 'indigo',
     label: '深藍',
-    bgInner: '#101d32',
-    bgOuter: '#060b14',
-    haloColor: [110, 185, 245],
-    iceDeep: [96, 174, 232],
-    iceMid: [192, 230, 252],
-    iceBright: [248, 252, 255],
-    vaporTint: [95, 165, 228],
+    bgInner: '#0e1b33',
+    bgOuter: '#050a14',
+    haloColor: [95, 165, 240],
+    iceBase: [84, 134, 206],
+    iceMid: [164, 208, 250],
+    iceBright: [250, 253, 255],
+    grooveShadow: [38, 30, 12],
+    glassBaseOpacity: 0.22,
+    vaporTint: [85, 150, 224],
   },
   {
     id: 'obsidian',
     label: '漆黒',
-    bgInner: '#10141c',
-    bgOuter: '#040609',
-    haloColor: [130, 195, 248],
-    iceDeep: [115, 186, 238],
-    iceMid: [206, 236, 253],
-    iceBright: [252, 254, 255],
-    vaporTint: [110, 175, 230],
+    bgInner: '#10141d',
+    bgOuter: '#040508',
+    haloColor: [115, 178, 242],
+    iceBase: [96, 146, 212],
+    iceMid: [182, 218, 252],
+    iceBright: [253, 254, 255],
+    grooveShadow: [42, 34, 16],
+    glassBaseOpacity: 0.20,
+    vaporTint: [98, 162, 228],
   },
   {
     id: 'frost',
     label: '薄氷',
-    bgInner: '#24354a',
-    bgOuter: '#121c29',
-    haloColor: [170, 215, 250],
-    iceDeep: [130, 196, 242],
-    iceMid: [215, 240, 255],
+    bgInner: '#21344c',
+    bgOuter: '#101b2a',
+    haloColor: [152, 202, 248],
+    iceBase: [94, 148, 216],
+    iceMid: [186, 224, 254],
     iceBright: [255, 255, 255],
-    vaporTint: [155, 206, 245],
+    grooveShadow: [46, 36, 16],
+    glassBaseOpacity: 0.28,
+    vaporTint: [142, 194, 242],
   },
 ];
 
 export function describeTemperature(temp) {
-  if (temp >= -4.0) return '平たい六角板が育ちやすい温度帯';
-  if (temp >= -10.0) return '鋭く細長い星・針形になりやすい温度帯';
-  if (temp >= -20.0) return '美しい星形・樹枝状が最も育つ温度帯';
-  return '幾何学的な複層板・低温結晶の温度帯';
+  if (temp >= -4.5) return '透明な六角板が育ちやすい温度帯';
+  if (temp >= -10.0) return '細く鋭い星形・細星になりやすい温度帯';
+  if (temp >= -19.5) return '王道の樹枝状・扇状星板が最も育つ温度帯';
+  return '幾重もの段差を持つ複層星板・低温結晶の温度帯';
 }
 
 export function describeHumidity(humidity) {
-  if (humidity < 42) return '穏やかに成長（シンプルな輪郭）';
-  if (humidity < 70) return 'バランスよく成長（扇・装飾模様）';
-  return '活発に成長（繊細な枝分かれ）';
+  if (humidity < 45) return '穏やかに成長（くっきりした六角板・年輪）';
+  if (humidity < 70) return 'バランスよく成長（扇状星板・幾何学装飾）';
+  return '活発に成長（繊細な樹枝・シダ状の枝分かれ）';
 }
 
 export function createRandomSeed() {
