@@ -8,7 +8,7 @@ import {
 } from './presets.js';
 import { SnowCrystalSimulation } from './simulation.js';
 import { SnowCrystalRenderer } from './renderer.js';
-import { CrystalGallery } from './gallery.js';
+import { CrystalGallery, STORAGE_KEY } from './gallery.js';
 
 const SPEED_STEPS = {
   slow: 1,
@@ -36,6 +36,8 @@ class SnowCrystalApp {
     this.activePresetId = PRESETS[0].id;
     this.activeThemeId = BACKDROP_THEMES[0].id;
     this.isFocusMode = false;
+    this.isExporting = false;
+    this.rafId = null;
     this.toastTimer = null;
     this.lastDeleted = null;
 
@@ -48,7 +50,7 @@ class SnowCrystalApp {
     this.resizeCanvas();
     this.renderer.render(this.sim);
     this.updateStatusUI();
-    this.startLoop();
+    this.scheduleLoop();
   }
 
   bindElements() {
@@ -105,11 +107,12 @@ class SnowCrystalApp {
   renderThemeButtons() {
     this.els.themeGroup.innerHTML = '';
     for (const theme of BACKDROP_THEMES) {
+      const isActive = theme.id === this.activeThemeId;
       const btn = document.createElement('button');
       btn.type = 'button';
-      btn.className = 'theme-btn';
+      btn.className = isActive ? 'theme-btn is-active' : 'theme-btn';
       btn.dataset.themeId = theme.id;
-      btn.setAttribute('aria-pressed', theme.id === this.activeThemeId ? 'true' : 'false');
+      btn.setAttribute('aria-pressed', isActive ? 'true' : 'false');
       btn.innerHTML = `
         <span class="theme-swatch" style="background: radial-gradient(circle, ${theme.bgInner}, ${theme.bgOuter});"></span>
         <span>${theme.label}</span>
@@ -158,19 +161,38 @@ class SnowCrystalApp {
 
     this.els.toastUndoBtn.addEventListener('click', () => {
       if (!this.lastDeleted) return;
-      this.gallery.restore(this.lastDeleted.item, this.lastDeleted.index);
+      const res = this.gallery.restore(this.lastDeleted.item, this.lastDeleted.index);
+      if (!res.ok) {
+        this.showToast(res.reason || '図鑑への復元に失敗しました');
+        return;
+      }
       this.lastDeleted = null;
       this.renderGallery();
       this.showToast('結晶を図鑑に戻しました');
     });
 
+    window.addEventListener('storage', (e) => {
+      if (e.key === STORAGE_KEY || e.key === null) {
+        this.gallery.load();
+        this.renderGallery();
+      }
+    });
+
     window.addEventListener('resize', () => this.resizeCanvas());
 
     window.addEventListener('keydown', (e) => {
-      if (e.target && ['INPUT', 'TEXTAREA', 'SELECT'].includes(e.target.tagName)) {
+      if (e.ctrlKey || e.metaKey || e.altKey) {
+        return;
+      }
+      const tag = e.target && e.target.tagName;
+      if (tag && ['INPUT', 'TEXTAREA', 'SELECT'].includes(tag)) {
+        return;
+      }
+      if (e.target && e.target.isContentEditable) {
         return;
       }
       if (e.code === 'Space') {
+        if (tag === 'BUTTON' || tag === 'A') return;
         e.preventDefault();
         this.togglePlay();
       } else if (e.key === 'r' || e.key === 'R') {
@@ -214,6 +236,7 @@ class SnowCrystalApp {
     this.isPlaying = true;
     this.renderer.render(this.sim);
     this.updateStatusUI();
+    this.scheduleLoop();
   }
 
   applyPreset(preset, notify = true) {
@@ -241,6 +264,11 @@ class SnowCrystalApp {
       return;
     }
     this.isPlaying = !this.isPlaying;
+    if (this.isPlaying) {
+      this.scheduleLoop();
+    } else {
+      this.stopLoop();
+    }
     this.updateStatusUI();
   }
 
@@ -342,6 +370,7 @@ class SnowCrystalApp {
       stepCount: this.sim.stepCount,
       themeId: this.activeThemeId,
       wasModifiedMidGrowth: this.sim.wasModifiedMidGrowth,
+      conditionHistory: this.sim.conditionHistory.map((h) => ({ ...h })),
       thumbnail,
     });
 
@@ -351,14 +380,24 @@ class SnowCrystalApp {
     }
 
     this.renderGallery();
-    this.showToast(`「${result.item.name}」を図鑑に保存しました`);
+    if (result.evicted) {
+      this.showToast(
+        `「${result.item.name}」を保存しました（上限24件のため最古の「${result.evicted.name}」を整理しました）`
+      );
+    } else {
+      this.showToast(`「${result.item.name}」を図鑑に保存しました`);
+    }
   }
 
   exportPng() {
-    const btn = this.els.exportPngBtn;
-    const origText = btn.textContent;
-    btn.disabled = true;
-    btn.textContent = '書き出し中…';
+    if (this.isExporting) return;
+    this.isExporting = true;
+
+    const exportButtons = [this.els.exportPngBtn, this.els.focusPngBtn];
+    for (const btn of exportButtons) {
+      btn.disabled = true;
+      btn.textContent = '書き出し中…';
+    }
 
     window.setTimeout(() => {
       try {
@@ -374,8 +413,11 @@ class SnowCrystalApp {
       } catch {
         this.showToast('画像の書き出しに失敗しました。もう一度お試しください。');
       } finally {
-        btn.disabled = false;
-        btn.textContent = origText;
+        this.isExporting = false;
+        for (const btn of exportButtons) {
+          btn.disabled = false;
+          btn.textContent = 'PNG保存';
+        }
       }
     }, 20);
   }
@@ -389,16 +431,30 @@ class SnowCrystalApp {
     loadBtn.className = 'gallery-card-main';
     loadBtn.title = 'この条件で結晶を再現する';
 
+    const thumbWrap = document.createElement('div');
+    thumbWrap.className = 'gallery-thumb-wrap';
+    if (item.thumbnail && item.thumbnail.startsWith('data:image/')) {
+      const img = document.createElement('img');
+      img.src = item.thumbnail;
+      img.alt = `${item.name}のサムネイル`;
+      img.loading = 'lazy';
+      thumbWrap.appendChild(img);
+    }
+
+    const meta = document.createElement('div');
+    meta.className = 'gallery-meta';
+    const nameEl = document.createElement('strong');
+    nameEl.className = 'gallery-name';
+    nameEl.textContent = item.name;
+    const condEl = document.createElement('span');
+    condEl.className = 'gallery-cond';
     const badge = item.wasModifiedMidGrowth ? ' · 途中変化あり' : '';
-    loadBtn.innerHTML = `
-      <div class="gallery-thumb-wrap">
-        <img src="${item.thumbnail}" alt="${item.name}のサムネイル" loading="lazy" />
-      </div>
-      <div class="gallery-meta">
-        <strong class="gallery-name">${item.name}</strong>
-        <span class="gallery-cond">${Number(item.temperature).toFixed(1)}℃ / ${item.humidity}%${badge}</span>
-      </div>
-    `;
+    condEl.textContent = `${Number(item.temperature).toFixed(1)}℃ / ${item.humidity}%${badge}`;
+    meta.appendChild(nameEl);
+    meta.appendChild(condEl);
+
+    loadBtn.appendChild(thumbWrap);
+    loadBtn.appendChild(meta);
 
     loadBtn.addEventListener('click', () => {
       if (item.themeId) this.setTheme(item.themeId);
@@ -407,6 +463,7 @@ class SnowCrystalApp {
           temperature: item.initialTemperature ?? item.temperature,
           humidity: item.initialHumidity ?? item.humidity,
           seed: item.seed,
+          conditionHistory: item.conditionHistory || [],
         },
         'custom'
       );
@@ -422,11 +479,14 @@ class SnowCrystalApp {
     delBtn.addEventListener('click', (e) => {
       e.stopPropagation();
       const removed = this.gallery.remove(item.id);
-      if (removed) {
-        this.lastDeleted = removed;
+      if (!removed.ok) {
+        if (removed.reason) this.showToast(removed.reason);
         this.renderGallery();
-        this.showToast(`「${item.name}」を削除しました`, true);
+        return;
       }
+      this.lastDeleted = { item: removed.item, index: removed.index };
+      this.renderGallery();
+      this.showToast(`「${item.name}」を削除しました`, true);
     });
 
     card.appendChild(loadBtn);
@@ -463,16 +523,32 @@ class SnowCrystalApp {
     }, showUndo ? 5500 : 3000);
   }
 
-  startLoop() {
-    const tick = () => {
-      if (this.isPlaying && !this.sim.isComplete) {
-        this.sim.step(SPEED_STEPS[this.speedKey]);
-        this.renderer.render(this.sim);
-        this.updateStatusUI();
+  stopLoop() {
+    if (this.rafId !== null) {
+      window.cancelAnimationFrame(this.rafId);
+      this.rafId = null;
+    }
+  }
+
+  scheduleLoop() {
+    if (this.rafId !== null || !this.isPlaying || this.sim.isComplete) return;
+    this.rafId = window.requestAnimationFrame(() => {
+      this.rafId = null;
+      if (!this.isPlaying || this.sim.isComplete) return;
+
+      const prevT = this.sim.temperature;
+      const prevH = this.sim.humidity;
+      this.sim.step(SPEED_STEPS[this.speedKey]);
+      if (this.sim.temperature !== prevT || this.sim.humidity !== prevH) {
+        this.syncSlidersFromSim();
       }
-      window.requestAnimationFrame(tick);
-    };
-    window.requestAnimationFrame(tick);
+      this.renderer.render(this.sim);
+      this.updateStatusUI();
+
+      if (this.isPlaying && !this.sim.isComplete) {
+        this.scheduleLoop();
+      }
+    });
   }
 }
 

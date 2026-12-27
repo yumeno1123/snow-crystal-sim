@@ -193,7 +193,7 @@ input {
 
 .canvas-frame {
   position: relative;
-  width: 100%;
+  width: min(100%, 70vh);
   aspect-ratio: 1 / 1;
   max-height: 70vh;
   margin: 0 auto;
@@ -640,6 +640,7 @@ body.focus-mode .studio-layout {
 }
 
 body.focus-mode .canvas-frame {
+  width: min(100%, 80vh);
   max-height: 80vh;
 }
 

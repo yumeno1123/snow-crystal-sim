@@ -1,5 +1,119 @@
-const STORAGE_KEY = 'snow_crystal_atelier_gallery_v1';
+import { BACKDROP_THEMES } from './presets.js';
+
+export const STORAGE_KEY = 'snow_crystal_atelier_gallery_v1';
 const MAX_ITEMS = 24;
+const MAX_HISTORY_ENTRIES = 200;
+const TEMP_MIN = -25;
+const TEMP_MAX = -1;
+const DEFAULT_TEMP = -15;
+const HUMIDITY_MIN = 20;
+const HUMIDITY_MAX = 100;
+const DEFAULT_HUMIDITY = 84;
+const DEFAULT_SEED = 15084;
+const VALID_THEME_IDS = new Set(BACKDROP_THEMES.map((t) => t.id));
+const DEFAULT_THEME_ID = BACKDROP_THEMES[0].id;
+
+function clampFinite(val, min, max, fallback) {
+  const num = Number(val);
+  if (!Number.isFinite(num)) return fallback;
+  return num < min ? min : num > max ? max : num;
+}
+
+function sanitizeHistory(rawHistory) {
+  if (!Array.isArray(rawHistory)) return [];
+  const cleaned = [];
+  for (const h of rawHistory) {
+    if (!h || typeof h !== 'object') continue;
+    const step = Number(h.step);
+    const temperature = Number(h.temperature);
+    const humidity = Number(h.humidity);
+    if (!Number.isFinite(step) || step < 0) continue;
+    if (!Number.isFinite(temperature) || !Number.isFinite(humidity)) continue;
+    cleaned.push({
+      step: Math.floor(step),
+      temperature: clampFinite(temperature, TEMP_MIN, TEMP_MAX, DEFAULT_TEMP),
+      humidity: clampFinite(humidity, HUMIDITY_MIN, HUMIDITY_MAX, DEFAULT_HUMIDITY),
+    });
+    if (cleaned.length >= MAX_HISTORY_ENTRIES) break;
+  }
+  return cleaned;
+}
+
+function sanitizeItem(raw) {
+  if (!raw || typeof raw !== 'object') return null;
+  if (typeof raw.id !== 'string' || !raw.id.trim()) return null;
+
+  const temperature = clampFinite(raw.temperature, TEMP_MIN, TEMP_MAX, DEFAULT_TEMP);
+  const humidity = Math.round(
+    clampFinite(raw.humidity, HUMIDITY_MIN, HUMIDITY_MAX, DEFAULT_HUMIDITY)
+  );
+  const initialTemperature = clampFinite(
+    raw.initialTemperature,
+    TEMP_MIN,
+    TEMP_MAX,
+    temperature
+  );
+  const initialHumidity = Math.round(
+    clampFinite(raw.initialHumidity, HUMIDITY_MIN, HUMIDITY_MAX, humidity)
+  );
+  const seed = Number.isFinite(Number(raw.seed)) ? Math.floor(Number(raw.seed)) : DEFAULT_SEED;
+  const stepCount = Number.isFinite(Number(raw.stepCount))
+    ? Math.max(0, Math.floor(Number(raw.stepCount)))
+    : 0;
+  const name =
+    typeof raw.name === 'string' && raw.name.trim()
+      ? raw.name.trim().slice(0, 60)
+      : '雪の結晶';
+  const thumbnail =
+    typeof raw.thumbnail === 'string' && raw.thumbnail.startsWith('data:image/')
+      ? raw.thumbnail
+      : '';
+  const themeId = VALID_THEME_IDS.has(raw.themeId) ? raw.themeId : DEFAULT_THEME_ID;
+  const conditionHistory = sanitizeHistory(raw.conditionHistory);
+
+  return {
+    id: raw.id,
+    createdAt: typeof raw.createdAt === 'string' ? raw.createdAt : '',
+    name,
+    temperature,
+    humidity,
+    initialTemperature,
+    initialHumidity,
+    seed,
+    stepCount,
+    themeId,
+    wasModifiedMidGrowth: Boolean(raw.wasModifiedMidGrowth),
+    conditionHistory,
+    thumbnail,
+  };
+}
+
+function isSameSnapshot(a, b) {
+  if (
+    a.seed !== b.seed ||
+    a.stepCount !== b.stepCount ||
+    a.temperature !== b.temperature ||
+    a.humidity !== b.humidity ||
+    a.initialTemperature !== b.initialTemperature ||
+    a.initialHumidity !== b.initialHumidity ||
+    a.themeId !== b.themeId
+  ) {
+    return false;
+  }
+  const histA = a.conditionHistory || [];
+  const histB = b.conditionHistory || [];
+  if (histA.length !== histB.length) return false;
+  for (let i = 0; i < histA.length; i++) {
+    if (
+      histA[i].step !== histB[i].step ||
+      histA[i].temperature !== histB[i].temperature ||
+      histA[i].humidity !== histB[i].humidity
+    ) {
+      return false;
+    }
+  }
+  return true;
+}
 
 export class CrystalGallery {
   constructor() {
@@ -15,7 +129,9 @@ export class CrystalGallery {
         return;
       }
       const parsed = JSON.parse(raw);
-      this.items = Array.isArray(parsed) ? parsed : [];
+      this.items = Array.isArray(parsed)
+        ? parsed.map(sanitizeItem).filter(Boolean).slice(0, MAX_ITEMS)
+        : [];
     } catch {
       this.items = [];
     }
@@ -37,43 +153,74 @@ export class CrystalGallery {
     }
   }
 
-  add(entry) {
-    const item = {
-      id: `cry_${Date.now()}_${Math.floor(Math.random() * 1000)}`,
-      createdAt: new Date().toISOString(),
-      ...entry,
-    };
-
-    const prev = this.items.slice();
-    this.items.unshift(item);
-    if (this.items.length > MAX_ITEMS) {
-      this.items = this.items.slice(0, MAX_ITEMS);
-    }
-
+  persistOrRollback(prev) {
     const res = this.persist();
     if (!res.ok) {
       this.items = prev;
-      return { ok: false, reason: res.reason };
     }
-    return { ok: true, item };
+    return res;
+  }
+
+  add(entry) {
+    this.load();
+
+    const item = sanitizeItem({
+      id: `cry_${Date.now()}_${Math.floor(Math.random() * 1000)}`,
+      createdAt: new Date().toISOString(),
+      ...entry,
+    });
+    if (!item) {
+      return { ok: false, reason: '保存データが不正なため保存できませんでした。' };
+    }
+
+    if (this.items.some((existing) => isSameSnapshot(existing, item))) {
+      return {
+        ok: false,
+        duplicate: true,
+        reason: '同じ状態の結晶はすでに図鑑に保存されています',
+      };
+    }
+
+    const prev = this.items.slice();
+    this.items.unshift(item);
+    let evicted = null;
+    if (this.items.length > MAX_ITEMS) {
+      evicted = this.items[MAX_ITEMS];
+      this.items = this.items.slice(0, MAX_ITEMS);
+    }
+
+    const res = this.persistOrRollback(prev);
+    if (!res.ok) return { ok: false, reason: res.reason };
+    return { ok: true, item, evicted };
   }
 
   remove(id) {
+    this.load();
     const idx = this.items.findIndex((item) => item.id === id);
-    if (idx === -1) return null;
+    if (idx === -1) return { ok: false, notFound: true };
+
+    const prev = this.items.slice();
     const [removed] = this.items.splice(idx, 1);
-    this.persist();
-    return { item: removed, index: idx };
+    const res = this.persistOrRollback(prev);
+    if (!res.ok) return { ok: false, reason: res.reason };
+    return { ok: true, item: removed, index: idx };
   }
 
   restore(item, index) {
-    if (!item) return;
+    if (!item) return { ok: false, reason: '復元対象の結晶が見つかりません。' };
+    this.load();
+    const safeItem = sanitizeItem(item);
+    if (!safeItem) return { ok: false, reason: '復元データが不正です。' };
+
+    const prev = this.items.slice();
     const safeIdx = Math.max(0, Math.min(index, this.items.length));
-    this.items.splice(safeIdx, 0, item);
+    this.items.splice(safeIdx, 0, safeItem);
     if (this.items.length > MAX_ITEMS) {
       this.items = this.items.slice(0, MAX_ITEMS);
     }
-    this.persist();
+    const res = this.persistOrRollback(prev);
+    if (!res.ok) return { ok: false, reason: res.reason };
+    return { ok: true };
   }
 
   getAll() {

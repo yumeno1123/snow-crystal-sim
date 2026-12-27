@@ -1,8 +1,12 @@
 const SQRT3_HALF = Math.sqrt(3) / 2;
 const TEMP_MIN = -25;
 const TEMP_MAX = -1;
+const DEFAULT_TEMP = -15.0;
 const HUMIDITY_MIN = 20;
 const HUMIDITY_MAX = 100;
+const DEFAULT_HUMIDITY = 84;
+const DEFAULT_SEED = 15084;
+const EARLY_CHANGE_STEP_LIMIT = 10;
 const STOP_MARGIN = 6;
 const MAX_STEPS = 2200;
 const HEX_DIRS = [
@@ -14,8 +18,29 @@ const HEX_DIRS = [
   [1, -1],
 ];
 
-function clamp(v, min, max) {
+function clamp(v, min, max, fallback = min) {
+  if (!Number.isFinite(v)) return fallback;
   return v < min ? min : v > max ? max : v;
+}
+
+function normalizeConditionHistory(history) {
+  if (!Array.isArray(history)) return [];
+  const valid = [];
+  for (const entry of history) {
+    if (!entry || typeof entry !== 'object') continue;
+    const step = Number(entry.step);
+    const temperature = Number(entry.temperature);
+    const humidity = Number(entry.humidity);
+    if (!Number.isFinite(step) || step < 0) continue;
+    if (!Number.isFinite(temperature) || !Number.isFinite(humidity)) continue;
+    valid.push({
+      step: Math.floor(step),
+      temperature: clamp(temperature, TEMP_MIN, TEMP_MAX, DEFAULT_TEMP),
+      humidity: clamp(humidity, HUMIDITY_MIN, HUMIDITY_MAX, DEFAULT_HUMIDITY),
+    });
+  }
+  valid.sort((a, b) => a.step - b.step);
+  return valid;
 }
 
 function mulberry32(seed) {
@@ -34,8 +59,8 @@ function mulberry32(seed) {
  * Reiter系拡散・凍結モデルの物理パラメータを計算する。
  */
 export function computeGrowthParams(temperature, humidity) {
-  const t = clamp(temperature, TEMP_MIN, TEMP_MAX);
-  const h = clamp(humidity, HUMIDITY_MIN, HUMIDITY_MAX);
+  const t = clamp(temperature, TEMP_MIN, TEMP_MAX, DEFAULT_TEMP);
+  const h = clamp(humidity, HUMIDITY_MIN, HUMIDITY_MAX, DEFAULT_HUMIDITY);
   const hNorm = (h - HUMIDITY_MIN) / (HUMIDITY_MAX - HUMIDITY_MIN); // 0..1
 
   // 気温帯ごとの特性（中谷ダイヤグラムに準拠）
@@ -139,14 +164,17 @@ export class SnowCrystalSimulation {
     this.u = new Float32Array(this.cellCount);
     this.receptive = new Uint8Array(this.cellCount);
 
-    this.temperature = -15.0;
-    this.humidity = 84;
-    this.seed = 15084;
+    this.temperature = DEFAULT_TEMP;
+    this.humidity = DEFAULT_HUMIDITY;
+    this.seed = DEFAULT_SEED;
     this.stepCount = 0;
     this.maxFrozenRadius = 1;
     this.frozenCellCount = 1;
     this.isComplete = false;
     this.wasModifiedMidGrowth = false;
+    this.conditionHistory = [];
+    this.replayQueue = [];
+    this.replayIndex = 0;
 
     this.reset({ temperature: this.temperature, humidity: this.humidity, seed: this.seed });
   }
@@ -181,15 +209,23 @@ export class SnowCrystalSimulation {
     return this.lookup[y * this.stride + z];
   }
 
-  reset({ temperature = this.temperature, humidity = this.humidity, seed = this.seed } = {}) {
-    this.temperature = clamp(temperature, TEMP_MIN, TEMP_MAX);
-    this.humidity = clamp(humidity, HUMIDITY_MIN, HUMIDITY_MAX);
-    this.seed = seed;
+  reset({
+    temperature = this.temperature,
+    humidity = this.humidity,
+    seed = this.seed,
+    conditionHistory = [],
+  } = {}) {
+    this.temperature = clamp(temperature, TEMP_MIN, TEMP_MAX, DEFAULT_TEMP);
+    this.humidity = clamp(humidity, HUMIDITY_MIN, HUMIDITY_MAX, DEFAULT_HUMIDITY);
+    this.seed = Number.isFinite(seed) ? Math.floor(seed) : DEFAULT_SEED;
     this.initialTemperature = this.temperature;
     this.initialHumidity = this.humidity;
     this.wasModifiedMidGrowth = false;
+    this.conditionHistory = [];
+    this.replayQueue = normalizeConditionHistory(conditionHistory);
+    this.replayIndex = 0;
 
-    const rng = mulberry32(seed);
+    const rng = mulberry32(this.seed);
     this.wavePhases = [
       rng() * Math.PI * 2,
       rng() * Math.PI * 2,
@@ -212,18 +248,51 @@ export class SnowCrystalSimulation {
     this.isComplete = false;
   }
 
-  setConditions({ temperature, humidity }) {
+  setConditions({ temperature, humidity }, { fromReplay = false } = {}) {
     let changed = false;
-    if (typeof temperature === 'number' && temperature !== this.temperature) {
-      this.temperature = clamp(temperature, TEMP_MIN, TEMP_MAX);
-      changed = true;
+    if (typeof temperature === 'number') {
+      const nextT = clamp(temperature, TEMP_MIN, TEMP_MAX, this.temperature);
+      if (nextT !== this.temperature) {
+        this.temperature = nextT;
+        changed = true;
+      }
     }
-    if (typeof humidity === 'number' && humidity !== this.humidity) {
-      this.humidity = clamp(humidity, HUMIDITY_MIN, HUMIDITY_MAX);
-      changed = true;
+    if (typeof humidity === 'number') {
+      const nextH = clamp(humidity, HUMIDITY_MIN, HUMIDITY_MAX, this.humidity);
+      if (nextH !== this.humidity) {
+        this.humidity = nextH;
+        changed = true;
+      }
     }
-    if (changed && this.stepCount > 10) {
-      this.wasModifiedMidGrowth = true;
+    if (!changed) return;
+
+    if (!fromReplay) {
+      // ユーザーが手動変更した場合は自動リプレイ予定を解除
+      this.replayQueue = [];
+      this.replayIndex = 0;
+    }
+
+    if (
+      this.stepCount <= EARLY_CHANGE_STEP_LIMIT &&
+      !fromReplay &&
+      this.conditionHistory.length === 0
+    ) {
+      this.initialTemperature = this.temperature;
+      this.initialHumidity = this.humidity;
+      return;
+    }
+
+    this.wasModifiedMidGrowth = true;
+    const entry = {
+      step: this.stepCount,
+      temperature: this.temperature,
+      humidity: this.humidity,
+    };
+    const last = this.conditionHistory[this.conditionHistory.length - 1];
+    if (last && last.step === entry.step) {
+      this.conditionHistory[this.conditionHistory.length - 1] = entry;
+    } else {
+      this.conditionHistory.push(entry);
     }
   }
 
@@ -245,6 +314,14 @@ export class SnowCrystalSimulation {
     const isBoundary = this.isBoundary;
     const dists = this.dists;
     const axialFactor = this.axialFactor;
+
+    // 再現モード時は記録されたステップで条件変更を自動適用
+    while (
+      this.replayIndex < this.replayQueue.length &&
+      this.replayQueue[this.replayIndex].step <= this.stepCount
+    ) {
+      this.setConditions(this.replayQueue[this.replayIndex++], { fromReplay: true });
+    }
 
     const params = computeGrowthParams(this.temperature, this.humidity);
 
