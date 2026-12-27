@@ -7,6 +7,11 @@ import { fileURLToPath } from 'node:url';
 import { PRESETS } from '../src/presets.js';
 import { SnowCrystalSimulation } from '../src/simulation.js';
 import { CrystalGallery, STORAGE_KEY } from '../src/gallery.js';
+import {
+  PLOT_BOX,
+  conditionToDiagramPoint,
+  diagramPointToCondition,
+} from '../src/diagram.js';
 
 const ROOT_DIR = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 
@@ -401,4 +406,44 @@ test('#16 #17 PNG書き出しがBlob+URL解放・氷点下符号付きファイ�
   assert.match(mainJs, /const signPrefix = tempVal < 0 \? 'm' : '';/);
   assert.match(mainJs, /this\.pendingConditions/);
   assert.match(mainJs, /if \(res\.evicted\)/);
+});
+
+test('#18 2次元環境マップ（中谷ダイヤグラム）が左-1℃・右-25℃で全6プリセットを正確に変換・往復できる', () => {
+  const warmHigh = conditionToDiagramPoint(-1, 100);
+  const coldLow = conditionToDiagramPoint(-25, 20);
+  assert.equal(warmHigh.x, PLOT_BOX.left);
+  assert.equal(warmHigh.y, PLOT_BOX.top);
+  assert.equal(coldLow.x, PLOT_BOX.left + PLOT_BOX.width);
+  assert.equal(coldLow.y, PLOT_BOX.top + PLOT_BOX.height);
+
+  // 全6プリセットがプロット領域内に収まり、往復変換で完全一致する
+  for (const preset of PRESETS) {
+    const pt = conditionToDiagramPoint(preset.temperature, preset.humidity);
+    assert.ok(pt.x >= PLOT_BOX.left && pt.x <= PLOT_BOX.left + PLOT_BOX.width);
+    assert.ok(pt.y >= PLOT_BOX.top && pt.y <= PLOT_BOX.top + PLOT_BOX.height);
+    const back = diagramPointToCondition(pt.x, pt.y);
+    assert.equal(back.temperature, preset.temperature, `${preset.name}の気温往復一致`);
+    assert.equal(back.humidity, preset.humidity, `${preset.name}の水蒸気量往復一致`);
+  }
+
+  // 範囲外座標・不正値でも安全にクランプされる
+  const clampedTopLeft = diagramPointToCondition(-999, -999);
+  assert.deepEqual(clampedTopLeft, { temperature: -1, humidity: 100 });
+  const clampedBottomRight = diagramPointToCondition(999, 999);
+  assert.deepEqual(clampedBottomRight, { temperature: -25, humidity: 20 });
+  const safeNaN = diagramPointToCondition(Number.NaN, Number.NaN);
+  assert.equal(Number.isFinite(safeNaN.temperature), true);
+  assert.equal(Number.isFinite(safeNaN.humidity), true);
+
+  // スマホ操作用のtouch-action: none・aspect-ratioとキャッシュバスト付きDOM連携を確認
+  const css = fs.readFileSync(path.join(ROOT_DIR, 'style.css'), 'utf8');
+  assert.match(css, /\.diagram-svg\s*\{[^}]*touch-action:\s*none;/s);
+  assert.match(css, /\.diagram-svg\s*\{[^}]*aspect-ratio:\s*360\s*\/\s*228;/s);
+  const diagramJs = fs.readFileSync(path.join(ROOT_DIR, 'src/diagram.js'), 'utf8');
+  assert.match(diagramJs, /width:\s*SVG_VIEWBOX\.width/);
+  assert.match(diagramJs, /height:\s*SVG_VIEWBOX\.height/);
+  const html = fs.readFileSync(path.join(ROOT_DIR, 'index.html'), 'utf8');
+  assert.match(html, /id="condition-diagram"/);
+  assert.match(html, /src="\.\/src\/main\.js\?v=/);
+  assert.match(html, /href="\.\/style\.css\?v=/);
 });

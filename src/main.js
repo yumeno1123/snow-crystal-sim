@@ -9,6 +9,7 @@ import {
 import { SnowCrystalSimulation } from './simulation.js';
 import { SnowCrystalRenderer } from './renderer.js';
 import { CrystalGallery, STORAGE_KEY } from './gallery.js';
+import { ConditionDiagram } from './diagram.js';
 
 const SPEED_STEPS = {
   slow: 4,
@@ -43,6 +44,11 @@ class SnowCrystalApp {
     this.lastDeleted = null;
 
     this.bindElements();
+    this.diagram = new ConditionDiagram(this.els.diagramContainer, {
+      presets: PRESETS,
+      onChange: (cond) => this.handleConditionInput(cond),
+      onSelectPreset: (preset) => this.applyPreset(preset, true),
+    });
     this.renderPresetButtons();
     this.renderThemeButtons();
     this.applyPreset(PRESETS[0], false);
@@ -71,6 +77,8 @@ class SnowCrystalApp {
       presetList: document.getElementById('preset-list'),
       randomBtn: document.getElementById('btn-random'),
       themeGroup: document.getElementById('theme-group'),
+      diagramContainer: document.getElementById('condition-diagram'),
+      diagramPendingNote: document.getElementById('diagram-pending-note'),
       tempSlider: document.getElementById('slider-temp'),
       tempValue: document.getElementById('value-temp'),
       tempDesc: document.getElementById('desc-temp'),
@@ -200,6 +208,7 @@ class SnowCrystalApp {
       }
       if (e.code === 'Space') {
         if (tag === 'BUTTON' || tag === 'A') return;
+        if (e.target && e.target.closest && e.target.closest('[role="button"]')) return;
         e.preventDefault();
         this.togglePlay();
       } else if (e.key === 'r' || e.key === 'R') {
@@ -234,17 +243,19 @@ class SnowCrystalApp {
           typeof partial.temperature === 'number' ? partial.temperature : base.temperature,
         humidity: typeof partial.humidity === 'number' ? partial.humidity : base.humidity,
       };
-      this.updateSliderLabels(
+      this.syncSlidersFromSim(
         this.pendingConditions.temperature,
         this.pendingConditions.humidity
       );
+      this.syncDiagram();
       return;
     }
 
     this.sim.setConditions(partial);
     this.activePresetId = 'custom';
     this.updateActivePresetUI();
-    this.updateSliderLabels();
+    this.syncSlidersFromSim();
+    this.syncDiagram();
     this.updateStatusUI();
   }
 
@@ -258,6 +269,7 @@ class SnowCrystalApp {
     if (presetId !== null) {
       this.updateActivePresetUI();
     }
+    this.syncDiagram();
     this.isPlaying = true;
     this.renderer.render(this.sim);
     this.updateStatusUI();
@@ -322,10 +334,34 @@ class SnowCrystalApp {
     });
   }
 
-  syncSlidersFromSim() {
-    this.els.tempSlider.value = String(this.sim.temperature);
-    this.els.humiditySlider.value = String(this.sim.humidity);
-    this.updateSliderLabels();
+  syncSlidersFromSim(t = this.sim.temperature, h = this.sim.humidity) {
+    this.els.tempSlider.value = String(t);
+    this.els.humiditySlider.value = String(h);
+    this.updateSliderLabels(t, h);
+  }
+
+  syncDiagram() {
+    if (!this.diagram) return;
+    if (this.pendingConditions) {
+      this.diagram.update({
+        temperature: this.pendingConditions.temperature,
+        humidity: this.pendingConditions.humidity,
+        activePresetId: null,
+        isPending: true,
+      });
+      this.els.diagramPendingNote.hidden = false;
+      return;
+    }
+    this.els.diagramPendingNote.hidden = true;
+    this.diagram.update({
+      temperature: this.sim.temperature,
+      humidity: this.sim.humidity,
+      activePresetId: this.activePresetId,
+      isPending: false,
+      initialTemperature: this.sim.initialTemperature,
+      initialHumidity: this.sim.initialHumidity,
+      conditionHistory: this.sim.conditionHistory,
+    });
   }
 
   updateSliderLabels(t = this.sim.temperature, h = this.sim.humidity) {
@@ -590,6 +626,7 @@ class SnowCrystalApp {
       this.sim.step(SPEED_STEPS[this.speedKey]);
       if (this.sim.temperature !== prevT || this.sim.humidity !== prevH) {
         this.syncSlidersFromSim();
+        this.syncDiagram();
       }
       this.renderer.render(this.sim);
       this.updateStatusUI();
@@ -601,6 +638,12 @@ class SnowCrystalApp {
   }
 }
 
-window.addEventListener('DOMContentLoaded', () => {
+function bootApp() {
   new SnowCrystalApp();
-});
+}
+
+if (document.readyState === 'loading') {
+  window.addEventListener('DOMContentLoaded', bootApp, { once: true });
+} else {
+  bootApp();
+}

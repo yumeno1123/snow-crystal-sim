@@ -330,6 +330,177 @@ input {
   border-color: var(--border-strong);
 }
 
+/* 2次元環境マップ（中谷ダイヤグラム） */
+.diagram-wrap {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.condition-diagram {
+  width: 100%;
+  padding: 10px 8px 8px;
+  border-radius: var(--radius-md);
+  border: 1px solid var(--border-subtle);
+  background: var(--bg-surface);
+}
+
+.diagram-svg {
+  display: block;
+  width: 100%;
+  height: auto;
+  aspect-ratio: 360 / 228;
+  touch-action: none;
+  user-select: none;
+  -webkit-user-select: none;
+  overflow: visible;
+}
+
+.diagram-svg.is-dragging {
+  cursor: grabbing;
+}
+
+.diagram-plot-border {
+  stroke: rgba(210, 230, 250, 0.22);
+  stroke-width: 1;
+}
+
+.diagram-grid-line {
+  stroke: rgba(210, 230, 250, 0.11);
+  stroke-width: 0.85;
+  stroke-dasharray: 2.5 3.5;
+}
+
+.diagram-tick-label {
+  fill: var(--text-muted);
+  font-size: 9.5px;
+  font-variant-numeric: tabular-nums;
+}
+
+.diagram-axis-caption {
+  fill: var(--text-secondary);
+  font-size: 9.2px;
+  letter-spacing: 0.04em;
+}
+
+.diagram-cross-line {
+  stroke: rgba(143, 211, 244, 0.34);
+  stroke-width: 0.9;
+  stroke-dasharray: 3 3;
+}
+
+.diagram-trail-line {
+  stroke: rgba(143, 211, 244, 0.72);
+  stroke-width: 1.7;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+.diagram-trail-start {
+  fill: var(--bg-page);
+  stroke: rgba(143, 211, 244, 0.85);
+  stroke-width: 1.4;
+}
+
+.diagram-hit-surface {
+  cursor: crosshair;
+}
+
+.diagram-hit-surface:focus-visible {
+  outline: none;
+  stroke: var(--accent);
+  stroke-width: 1.8;
+}
+
+.diagram-preset {
+  cursor: pointer;
+}
+
+.diagram-preset:focus-visible {
+  outline: none;
+}
+
+.diagram-preset:focus-visible .diagram-preset-label {
+  fill: var(--accent-hover);
+  font-weight: 700;
+}
+
+.diagram-preset-hit {
+  fill: transparent;
+}
+
+.diagram-preset-dot {
+  fill: rgba(210, 232, 252, 0.6);
+  stroke: rgba(6, 13, 24, 0.9);
+  stroke-width: 1.2;
+  transition: fill 0.16s ease, transform 0.16s ease;
+}
+
+.diagram-preset-label {
+  fill: rgba(226, 239, 252, 0.86);
+  font-size: 10.5px;
+  font-weight: 500;
+  letter-spacing: 0.02em;
+  paint-order: stroke;
+  stroke: rgba(8, 13, 22, 0.92);
+  stroke-width: 3.6px;
+  stroke-linejoin: round;
+  transition: fill 0.16s ease;
+}
+
+.diagram-preset:hover .diagram-preset-dot,
+.diagram-preset.is-active .diagram-preset-dot {
+  fill: var(--accent);
+}
+
+.diagram-preset:hover .diagram-preset-label,
+.diagram-preset.is-active .diagram-preset-label {
+  fill: var(--accent);
+  font-weight: 600;
+}
+
+.diagram-handle {
+  cursor: grab;
+}
+
+.diagram-svg.is-dragging .diagram-handle {
+  cursor: grabbing;
+}
+
+.diagram-handle-glow {
+  fill: rgba(143, 211, 244, 0.22);
+  pointer-events: none;
+}
+
+.diagram-handle-ring {
+  fill: rgba(8, 16, 28, 0.72);
+  stroke: var(--accent);
+  stroke-width: 2;
+}
+
+.diagram-handle-core {
+  fill: #ffffff;
+}
+
+.diagram-handle.is-pending .diagram-handle-glow {
+  fill: rgba(230, 198, 124, 0.22);
+}
+
+.diagram-handle.is-pending .diagram-handle-ring {
+  stroke: var(--status-paused);
+  stroke-dasharray: 3 2;
+}
+
+.diagram-pending-note {
+  margin: 0;
+  padding: 6px 10px;
+  border-radius: var(--radius-sm);
+  border: 1px solid rgba(230, 198, 124, 0.35);
+  background: rgba(230, 198, 124, 0.1);
+  color: var(--status-paused);
+  font-size: 0.78rem;
+}
+
 /* プリセットボタン */
 .preset-grid {
   display: grid;

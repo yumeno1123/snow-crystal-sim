@@ -4,7 +4,7 @@
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <title>Snow Crystal Atelier｜雪の結晶シミュレーター</title>
-    <link rel="stylesheet" href="./style.css" />
+    <link rel="stylesheet" href="./style.css?v=20261228-2" />
   </head>
   <body>
     <div class="app-shell">
@@ -58,29 +58,29 @@
           </div>
         </section>
 
-        <!-- 操作パネル：プリセットと雲の条件 -->
+        <!-- 操作パネル：2次元グラフ・微調整スライダー・代表プリセット -->
         <aside class="control-column" aria-label="結晶の条件設定">
           <section class="control-section">
             <div class="section-head">
-              <h2 class="section-title">代表プリセット</h2>
+              <h2 class="section-title">雲の環境マップ</h2>
               <button id="btn-random" type="button" class="btn-inline">
                 一期一会（ランダム）
               </button>
             </div>
-            <div id="preset-list" class="preset-grid" role="group" aria-label="雪の結晶プリセット"></div>
-          </section>
-
-          <hr class="section-divider" />
-
-          <section class="control-section">
-            <h2 class="section-title">雲の環境</h2>
             <p class="section-hint">
-              成長の途中でスライダーを動かすと、現実の空のように途中から別の形へ変化します。
+              グラフ上をタップ・ドラッグして気温と水蒸気量を同時に選べます。名前を押すと代表結晶へ移動します。
             </p>
+
+            <div class="diagram-wrap">
+              <div id="condition-diagram" class="condition-diagram"></div>
+              <p id="diagram-pending-note" class="diagram-pending-note" hidden>
+                成長完了後の変更です。「新しく育てる」を押すとこの条件で育ちます。
+              </p>
+            </div>
 
             <div class="slider-field">
               <div class="slider-header">
-                <label for="slider-temp" class="slider-label">気温</label>
+                <label for="slider-temp" class="slider-label">気温（微調整）</label>
                 <output id="value-temp" for="slider-temp" class="slider-value">-14.5℃</output>
               </div>
               <input
@@ -97,12 +97,12 @@
                 <span>−15℃</span>
                 <span>−1℃</span>
               </div>
-              <p id="desc-temp" class="slider-desc">美しい星形・樹枝状が最も育つ温度帯</p>
+              <p id="desc-temp" class="slider-desc">王道の樹枝状・扇状星板が最も育つ温度帯</p>
             </div>
 
             <div class="slider-field">
               <div class="slider-header">
-                <label for="slider-humidity" class="slider-label">水蒸気量</label>
+                <label for="slider-humidity" class="slider-label">水蒸気量（微調整）</label>
                 <output id="value-humidity" for="slider-humidity" class="slider-value">76%</output>
               </div>
               <input
@@ -118,7 +118,7 @@
                 <span>少なめ (20%)</span>
                 <span>たっぷり (100%)</span>
               </div>
-              <p id="desc-humidity" class="slider-desc">活発に成長（繊細な枝分かれ）</p>
+              <p id="desc-humidity" class="slider-desc">活発に成長（繊細な樹枝・シダ状の枝分かれ）</p>
             </div>
 
             <div class="speed-field">
@@ -135,6 +135,13 @@
                 </button>
               </div>
             </div>
+          </section>
+
+          <hr class="section-divider" />
+
+          <section class="control-section">
+            <h2 class="section-title">代表プリセット</h2>
+            <div id="preset-list" class="preset-grid" role="group" aria-label="雪の結晶プリセット"></div>
           </section>
         </aside>
       </main>
@@ -174,6 +181,6 @@
       <button id="toast-undo" type="button" class="toast-undo" hidden>元に戻す</button>
     </div>
 
-    <script type="module" src="./src/main.js"></script>
+    <script type="module" src="./src/main.js?v=20261228-2"></script>
   </body>
 </html>
