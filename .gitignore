@@ -1,0 +1,18 @@
+# OS / Editor
+.DS_Store
+Thumbs.db
+*.swp
+*.swo
+.vscode/
+.idea/
+
+# Python / Node temporary files (if ever used locally)
+__pycache__/
+*.pyc
+.venv/
+node_modules/
+dist/
+
+# Logs & temporary exports
+*.log
+*.tmp

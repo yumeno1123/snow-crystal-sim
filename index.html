@@ -1,0 +1,179 @@
+<!DOCTYPE html>
+<html lang="ja">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Snow Crystal Atelier｜雪の結晶シミュレーター</title>
+    <link rel="stylesheet" href="./style.css" />
+  </head>
+  <body>
+    <div class="app-shell">
+      <header class="app-header">
+        <div class="brand">
+          <h1 class="brand-title">Snow Crystal Atelier</h1>
+          <p class="brand-sub">雪の結晶の成長と美しさを味わう観測室</p>
+        </div>
+        <div class="theme-switcher" aria-label="背景色の切り替え">
+          <span class="theme-label">背景</span>
+          <div id="theme-group" class="theme-group" role="group" aria-label="背景テーマ"></div>
+        </div>
+      </header>
+
+      <main class="studio-layout">
+        <!-- 主役：結晶鑑賞ステージ -->
+        <section class="stage-column" aria-label="結晶の鑑賞エリア">
+          <div class="stage-meta">
+            <div class="status-pill" aria-live="polite">
+              <span id="status-dot" class="status-dot" data-state="growing" aria-hidden="true"></span>
+              <span id="status-text">成長中 · 0%</span>
+            </div>
+            <span id="condition-readout" class="condition-readout">-15.0℃ / 水蒸気 84%</span>
+          </div>
+
+          <div class="canvas-frame">
+            <canvas
+              id="crystal-canvas"
+              width="600"
+              height="600"
+              aria-label="リアルタイムに成長する雪の結晶"
+            ></canvas>
+          </div>
+
+          <div class="action-bar" role="toolbar" aria-label="結晶の操作">
+            <button id="btn-play-toggle" type="button" class="btn btn-primary">
+              一時停止
+            </button>
+            <button id="btn-reset" type="button" class="btn btn-secondary">
+              新しく育てる
+            </button>
+            <button id="btn-save-gallery" type="button" class="btn btn-secondary">
+              図鑑に保存
+            </button>
+            <button id="btn-export-png" type="button" class="btn btn-secondary">
+              PNG保存
+            </button>
+            <button id="btn-focus-mode" type="button" class="btn btn-ghost">
+              鑑賞モード
+            </button>
+          </div>
+        </section>
+
+        <!-- 操作パネル：プリセットと雲の条件 -->
+        <aside class="control-column" aria-label="結晶の条件設定">
+          <section class="control-section">
+            <div class="section-head">
+              <h2 class="section-title">代表プリセット</h2>
+              <button id="btn-random" type="button" class="btn-inline">
+                一期一会（ランダム）
+              </button>
+            </div>
+            <div id="preset-list" class="preset-grid" role="group" aria-label="雪の結晶プリセット"></div>
+          </section>
+
+          <hr class="section-divider" />
+
+          <section class="control-section">
+            <h2 class="section-title">雲の環境</h2>
+            <p class="section-hint">
+              成長の途中でスライダーを動かすと、現実の空のように途中から別の形へ変化します。
+            </p>
+
+            <div class="slider-field">
+              <div class="slider-header">
+                <label for="slider-temp" class="slider-label">気温</label>
+                <output id="value-temp" for="slider-temp" class="slider-value">-15.0℃</output>
+              </div>
+              <input
+                id="slider-temp"
+                type="range"
+                min="-25"
+                max="-1"
+                step="0.5"
+                value="-15"
+                class="range-input"
+              />
+              <div class="slider-scale" aria-hidden="true">
+                <span>−25℃</span>
+                <span>−15℃</span>
+                <span>−1℃</span>
+              </div>
+              <p id="desc-temp" class="slider-desc">美しい星形・樹枝状が最も育つ温度帯</p>
+            </div>
+
+            <div class="slider-field">
+              <div class="slider-header">
+                <label for="slider-humidity" class="slider-label">水蒸気量</label>
+                <output id="value-humidity" for="slider-humidity" class="slider-value">84%</output>
+              </div>
+              <input
+                id="slider-humidity"
+                type="range"
+                min="20"
+                max="100"
+                step="1"
+                value="84"
+                class="range-input"
+              />
+              <div class="slider-scale" aria-hidden="true">
+                <span>少なめ (20%)</span>
+                <span>たっぷり (100%)</span>
+              </div>
+              <p id="desc-humidity" class="slider-desc">活発に成長（繊細な枝分かれ）</p>
+            </div>
+
+            <div class="speed-field">
+              <span class="slider-label">成長スピード</span>
+              <div class="segmented" role="group" aria-label="成長スピード">
+                <button type="button" class="seg-btn" data-speed="slow" aria-pressed="false">
+                  ゆっくり
+                </button>
+                <button type="button" class="seg-btn is-active" data-speed="normal" aria-pressed="true">
+                  標準
+                </button>
+                <button type="button" class="seg-btn" data-speed="fast" aria-pressed="false">
+                  はやい
+                </button>
+              </div>
+            </div>
+          </section>
+        </aside>
+      </main>
+
+      <!-- ミニ図鑑セクション -->
+      <section class="gallery-section" aria-label="保存した雪の結晶ミニ図鑑">
+        <div class="section-head">
+          <div>
+            <h2 class="section-title">ミニ図鑑</h2>
+            <p class="section-hint">保存した結晶を選ぶと、その条件でもう一度成長を再現できます。</p>
+          </div>
+          <span id="gallery-count" class="count-badge">0 / 24</span>
+        </div>
+
+        <div id="gallery-empty" class="gallery-empty">
+          <p class="empty-title">まだ保存された結晶がありません</p>
+          <p class="empty-desc">
+            気に入った瞬間に「図鑑に保存」を押すと、ここにコレクションが並びます。
+          </p>
+        </div>
+
+        <div id="gallery-grid" class="gallery-grid" hidden></div>
+      </section>
+    </div>
+
+    <!-- 鑑賞モード用フローティングバー -->
+    <div class="focus-dock" role="toolbar" aria-label="鑑賞モードの操作">
+      <button id="focus-btn-play" type="button" class="btn btn-primary">一時停止</button>
+      <button id="focus-btn-reset" type="button" class="btn btn-secondary">新しく育てる</button>
+      <button id="focus-btn-png" type="button" class="btn btn-secondary">PNG保存</button>
+      <button id="focus-btn-exit" type="button" class="btn btn-ghost">鑑賞を終える</button>
+    </div>
+
+    <!-- 通知トースト -->
+    <div id="toast" class="toast" role="status" aria-live="polite">
+      <span id="toast-text" class="toast-text"></span>
+      <button id="toast-undo" type="button" class="toast-undo" hidden>元に戻す</button>
+    </div>
+
+    <script type="module" src="./src/main.js"></script>
+  </body>
+</html>

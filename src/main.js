@@ -1,0 +1,481 @@
+import {
+  PRESETS,
+  BACKDROP_THEMES,
+  describeTemperature,
+  describeHumidity,
+  createRandomSeed,
+  createRandomCondition,
+} from './presets.js';
+import { SnowCrystalSimulation } from './simulation.js';
+import { SnowCrystalRenderer } from './renderer.js';
+import { CrystalGallery } from './gallery.js';
+
+const SPEED_STEPS = {
+  slow: 1,
+  normal: 3,
+  fast: 8,
+};
+
+function syncToggleGroup(buttons, activeValue, dataKey) {
+  for (const btn of buttons) {
+    const active = btn.dataset[dataKey] === activeValue;
+    btn.classList.toggle('is-active', active);
+    btn.setAttribute('aria-pressed', active ? 'true' : 'false');
+  }
+}
+
+class SnowCrystalApp {
+  constructor() {
+    this.sim = new SnowCrystalSimulation(112);
+    this.canvas = document.getElementById('crystal-canvas');
+    this.renderer = new SnowCrystalRenderer(this.canvas, 460);
+    this.gallery = new CrystalGallery();
+
+    this.isPlaying = true;
+    this.speedKey = 'normal';
+    this.activePresetId = PRESETS[0].id;
+    this.activeThemeId = BACKDROP_THEMES[0].id;
+    this.isFocusMode = false;
+    this.toastTimer = null;
+    this.lastDeleted = null;
+
+    this.bindElements();
+    this.renderPresetButtons();
+    this.renderThemeButtons();
+    this.applyPreset(PRESETS[0], false);
+    this.bindEvents();
+    this.renderGallery();
+    this.resizeCanvas();
+    this.renderer.render(this.sim);
+    this.updateStatusUI();
+    this.startLoop();
+  }
+
+  bindElements() {
+    this.els = {
+      statusDot: document.getElementById('status-dot'),
+      statusText: document.getElementById('status-text'),
+      conditionReadout: document.getElementById('condition-readout'),
+      playToggleBtn: document.getElementById('btn-play-toggle'),
+      resetBtn: document.getElementById('btn-reset'),
+      saveGalleryBtn: document.getElementById('btn-save-gallery'),
+      exportPngBtn: document.getElementById('btn-export-png'),
+      focusModeBtn: document.getElementById('btn-focus-mode'),
+      focusPlayBtn: document.getElementById('focus-btn-play'),
+      focusResetBtn: document.getElementById('focus-btn-reset'),
+      focusPngBtn: document.getElementById('focus-btn-png'),
+      focusExitBtn: document.getElementById('focus-btn-exit'),
+      presetList: document.getElementById('preset-list'),
+      randomBtn: document.getElementById('btn-random'),
+      themeGroup: document.getElementById('theme-group'),
+      tempSlider: document.getElementById('slider-temp'),
+      tempValue: document.getElementById('value-temp'),
+      tempDesc: document.getElementById('desc-temp'),
+      humiditySlider: document.getElementById('slider-humidity'),
+      humidityValue: document.getElementById('value-humidity'),
+      humidityDesc: document.getElementById('desc-humidity'),
+      speedButtons: Array.from(document.querySelectorAll('[data-speed]')),
+      galleryGrid: document.getElementById('gallery-grid'),
+      galleryEmpty: document.getElementById('gallery-empty'),
+      galleryCount: document.getElementById('gallery-count'),
+      toast: document.getElementById('toast'),
+      toastText: document.getElementById('toast-text'),
+      toastUndoBtn: document.getElementById('toast-undo'),
+    };
+  }
+
+  renderPresetButtons() {
+    this.els.presetList.innerHTML = '';
+    for (const preset of PRESETS) {
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = 'preset-btn';
+      btn.dataset.presetId = preset.id;
+      btn.innerHTML = `
+        <span class="preset-name">${preset.name}</span>
+        <span class="preset-sub">${preset.subtitle}</span>
+      `;
+      btn.addEventListener('click', () => {
+        this.applyPreset(preset, true);
+      });
+      this.els.presetList.appendChild(btn);
+    }
+  }
+
+  renderThemeButtons() {
+    this.els.themeGroup.innerHTML = '';
+    for (const theme of BACKDROP_THEMES) {
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = 'theme-btn';
+      btn.dataset.themeId = theme.id;
+      btn.setAttribute('aria-pressed', theme.id === this.activeThemeId ? 'true' : 'false');
+      btn.innerHTML = `
+        <span class="theme-swatch" style="background: radial-gradient(circle, ${theme.bgInner}, ${theme.bgOuter});"></span>
+        <span>${theme.label}</span>
+      `;
+      btn.addEventListener('click', () => {
+        this.setTheme(theme.id);
+      });
+      this.els.themeGroup.appendChild(btn);
+    }
+  }
+
+  bindEvents() {
+    this.els.playToggleBtn.addEventListener('click', () => this.togglePlay());
+    this.els.focusPlayBtn.addEventListener('click', () => this.togglePlay());
+
+    this.els.resetBtn.addEventListener('click', () => this.resetCrystal(true));
+    this.els.focusResetBtn.addEventListener('click', () => this.resetCrystal(true));
+
+    this.els.saveGalleryBtn.addEventListener('click', () => this.saveToGallery());
+    this.els.exportPngBtn.addEventListener('click', () => this.exportPng());
+    this.els.focusPngBtn.addEventListener('click', () => this.exportPng());
+
+    this.els.focusModeBtn.addEventListener('click', () => this.setFocusMode(true));
+    this.els.focusExitBtn.addEventListener('click', () => this.setFocusMode(false));
+
+    this.els.randomBtn.addEventListener('click', () => {
+      const cond = createRandomCondition();
+      this.startSimulation(cond, 'random');
+      this.showToast(`一期一会の結晶を生成しました（${cond.temperature.toFixed(1)}℃ / ${cond.humidity}%）`);
+    });
+
+    this.els.tempSlider.addEventListener('input', (e) => {
+      this.handleConditionInput({ temperature: parseFloat(e.target.value) });
+    });
+
+    this.els.humiditySlider.addEventListener('input', (e) => {
+      this.handleConditionInput({ humidity: parseInt(e.target.value, 10) });
+    });
+
+    for (const btn of this.els.speedButtons) {
+      btn.addEventListener('click', () => {
+        this.speedKey = btn.dataset.speed;
+        syncToggleGroup(this.els.speedButtons, this.speedKey, 'speed');
+      });
+    }
+
+    this.els.toastUndoBtn.addEventListener('click', () => {
+      if (!this.lastDeleted) return;
+      this.gallery.restore(this.lastDeleted.item, this.lastDeleted.index);
+      this.lastDeleted = null;
+      this.renderGallery();
+      this.showToast('結晶を図鑑に戻しました');
+    });
+
+    window.addEventListener('resize', () => this.resizeCanvas());
+
+    window.addEventListener('keydown', (e) => {
+      if (e.target && ['INPUT', 'TEXTAREA', 'SELECT'].includes(e.target.tagName)) {
+        return;
+      }
+      if (e.code === 'Space') {
+        e.preventDefault();
+        this.togglePlay();
+      } else if (e.key === 'r' || e.key === 'R') {
+        this.resetCrystal(true);
+      } else if (e.key === 'f' || e.key === 'F') {
+        this.setFocusMode(!this.isFocusMode);
+      } else if (e.key === 'Escape' && this.isFocusMode) {
+        this.setFocusMode(false);
+      }
+    });
+  }
+
+  resizeCanvas() {
+    const rect = this.canvas.getBoundingClientRect();
+    const dpr = Math.min(window.devicePixelRatio || 1, 2);
+    const size = Math.max(300, Math.round(Math.min(rect.width, rect.height) * dpr));
+    if (this.canvas.width !== size || this.canvas.height !== size) {
+      this.canvas.width = size;
+      this.canvas.height = size;
+      this.renderer.render(this.sim);
+    }
+  }
+
+  handleConditionInput(partial) {
+    this.sim.setConditions(partial);
+    this.activePresetId = 'custom';
+    this.updateActivePresetUI();
+    this.updateSliderLabels();
+    this.updateStatusUI();
+  }
+
+  startSimulation(conditions, presetId = null) {
+    if (presetId !== null) {
+      this.activePresetId = presetId;
+    }
+    this.sim.reset(conditions);
+    if (presetId !== null) {
+      this.syncSlidersFromSim();
+      this.updateActivePresetUI();
+    }
+    this.isPlaying = true;
+    this.renderer.render(this.sim);
+    this.updateStatusUI();
+  }
+
+  applyPreset(preset, notify = true) {
+    this.startSimulation(
+      { temperature: preset.temperature, humidity: preset.humidity, seed: preset.seed },
+      preset.id
+    );
+    if (notify) {
+      this.showToast(`「${preset.name}」の条件で成長を開始しました`);
+    }
+  }
+
+  resetCrystal(newSeed = true) {
+    const seed = newSeed ? createRandomSeed() : this.sim.seed;
+    this.startSimulation({
+      temperature: this.sim.temperature,
+      humidity: this.sim.humidity,
+      seed,
+    });
+  }
+
+  togglePlay() {
+    if (this.sim.isComplete) {
+      this.resetCrystal(true);
+      return;
+    }
+    this.isPlaying = !this.isPlaying;
+    this.updateStatusUI();
+  }
+
+  setTheme(themeId) {
+    this.activeThemeId = themeId;
+    this.renderer.setTheme(themeId);
+    syncToggleGroup(
+      this.els.themeGroup.querySelectorAll('.theme-btn'),
+      themeId,
+      'themeId'
+    );
+    this.renderer.render(this.sim);
+  }
+
+  setFocusMode(enabled) {
+    this.isFocusMode = enabled;
+    document.body.classList.toggle('focus-mode', enabled);
+    window.requestAnimationFrame(() => {
+      this.resizeCanvas();
+      this.renderer.render(this.sim);
+    });
+  }
+
+  syncSlidersFromSim() {
+    this.els.tempSlider.value = String(this.sim.temperature);
+    this.els.humiditySlider.value = String(this.sim.humidity);
+    this.updateSliderLabels();
+  }
+
+  updateSliderLabels() {
+    const t = this.sim.temperature;
+    const h = this.sim.humidity;
+    this.els.tempValue.textContent = `${t.toFixed(1)}℃`;
+    this.els.tempDesc.textContent = describeTemperature(t);
+    this.els.humidityValue.textContent = `${h}%`;
+    this.els.humidityDesc.textContent = describeHumidity(h);
+  }
+
+  updateActivePresetUI() {
+    syncToggleGroup(
+      this.els.presetList.querySelectorAll('.preset-btn'),
+      this.activePresetId,
+      'presetId'
+    );
+    this.els.randomBtn.classList.toggle('is-active', this.activePresetId === 'random');
+  }
+
+  updateStatusUI() {
+    const pct = Math.round(this.sim.getProgress() * 100);
+    let stateLabel = '成長中';
+    let dotState = 'growing';
+    let playLabel = '一時停止';
+
+    if (this.sim.isComplete) {
+      stateLabel = '成長完了';
+      dotState = 'complete';
+      playLabel = 'もう一度育てる';
+    } else if (!this.isPlaying) {
+      stateLabel = '一時停止中';
+      dotState = 'paused';
+      playLabel = '再生';
+    }
+
+    this.els.statusDot.dataset.state = dotState;
+    this.els.statusText.textContent = `${stateLabel} · ${pct}%`;
+    this.els.conditionReadout.textContent = `${this.sim.temperature.toFixed(1)}℃ / 水蒸気 ${this.sim.humidity}%`;
+
+    this.els.playToggleBtn.textContent = playLabel;
+    this.els.focusPlayBtn.textContent = playLabel;
+  }
+
+  getCurrentCrystalName() {
+    const matched = PRESETS.find((p) => p.id === this.activePresetId);
+    if (matched && !this.sim.wasModifiedMidGrowth) return matched.name;
+    if (this.sim.wasModifiedMidGrowth) return '変化結晶';
+    const t = this.sim.temperature;
+    const h = this.sim.humidity;
+    if (t >= -4) return '六角板';
+    if (t >= -10) return '細星結晶';
+    if (h >= 75) return '樹枝状結晶';
+    if (h >= 50) return '扇状星板';
+    return '雪の結晶';
+  }
+
+  saveToGallery() {
+    if (this.sim.stepCount < 5) {
+      this.showToast('もう少し結晶が育ってから保存してください');
+      return;
+    }
+
+    const thumbnail = this.renderer.captureThumbnail();
+    const result = this.gallery.add({
+      name: this.getCurrentCrystalName(),
+      temperature: this.sim.temperature,
+      humidity: this.sim.humidity,
+      initialTemperature: this.sim.initialTemperature,
+      initialHumidity: this.sim.initialHumidity,
+      seed: this.sim.seed,
+      stepCount: this.sim.stepCount,
+      themeId: this.activeThemeId,
+      wasModifiedMidGrowth: this.sim.wasModifiedMidGrowth,
+      thumbnail,
+    });
+
+    if (!result.ok) {
+      this.showToast(result.reason);
+      return;
+    }
+
+    this.renderGallery();
+    this.showToast(`「${result.item.name}」を図鑑に保存しました`);
+  }
+
+  exportPng() {
+    const btn = this.els.exportPngBtn;
+    const origText = btn.textContent;
+    btn.disabled = true;
+    btn.textContent = '書き出し中…';
+
+    window.setTimeout(() => {
+      try {
+        const dataUrl = this.renderer.exportHighResPng(this.sim, 1400);
+        const link = document.createElement('a');
+        const tStr = Math.abs(this.sim.temperature).toFixed(1).replace('.', 'p');
+        link.download = `snow-crystal_${tStr}C_${this.sim.humidity}pct_${this.sim.seed}.png`;
+        link.href = dataUrl;
+        document.body.appendChild(link);
+        link.click();
+        link.remove();
+        this.showToast('高精細PNG画像（1400×1400）を書き出しました');
+      } catch {
+        this.showToast('画像の書き出しに失敗しました。もう一度お試しください。');
+      } finally {
+        btn.disabled = false;
+        btn.textContent = origText;
+      }
+    }, 20);
+  }
+
+  createGalleryCard(item) {
+    const card = document.createElement('article');
+    card.className = 'gallery-card';
+
+    const loadBtn = document.createElement('button');
+    loadBtn.type = 'button';
+    loadBtn.className = 'gallery-card-main';
+    loadBtn.title = 'この条件で結晶を再現する';
+
+    const badge = item.wasModifiedMidGrowth ? ' · 途中変化あり' : '';
+    loadBtn.innerHTML = `
+      <div class="gallery-thumb-wrap">
+        <img src="${item.thumbnail}" alt="${item.name}のサムネイル" loading="lazy" />
+      </div>
+      <div class="gallery-meta">
+        <strong class="gallery-name">${item.name}</strong>
+        <span class="gallery-cond">${Number(item.temperature).toFixed(1)}℃ / ${item.humidity}%${badge}</span>
+      </div>
+    `;
+
+    loadBtn.addEventListener('click', () => {
+      if (item.themeId) this.setTheme(item.themeId);
+      this.startSimulation(
+        {
+          temperature: item.initialTemperature ?? item.temperature,
+          humidity: item.initialHumidity ?? item.humidity,
+          seed: item.seed,
+        },
+        'custom'
+      );
+      this.showToast(`「${item.name}」の条件を復元しました`);
+      window.scrollTo({ top: 0, behavior: 'smooth' });
+    });
+
+    const delBtn = document.createElement('button');
+    delBtn.type = 'button';
+    delBtn.className = 'gallery-del-btn';
+    delBtn.setAttribute('aria-label', `${item.name}を図鑑から削除`);
+    delBtn.textContent = '×';
+    delBtn.addEventListener('click', (e) => {
+      e.stopPropagation();
+      const removed = this.gallery.remove(item.id);
+      if (removed) {
+        this.lastDeleted = removed;
+        this.renderGallery();
+        this.showToast(`「${item.name}」を削除しました`, true);
+      }
+    });
+
+    card.appendChild(loadBtn);
+    card.appendChild(delBtn);
+    return card;
+  }
+
+  renderGallery() {
+    const items = this.gallery.getAll();
+    this.els.galleryCount.textContent = `${items.length} / 24`;
+    this.els.galleryGrid.innerHTML = '';
+
+    const isEmpty = items.length === 0;
+    this.els.galleryEmpty.hidden = !isEmpty;
+    this.els.galleryGrid.hidden = isEmpty;
+    if (isEmpty) return;
+
+    for (const item of items) {
+      this.els.galleryGrid.appendChild(this.createGalleryCard(item));
+    }
+  }
+
+  showToast(message, showUndo = false) {
+    if (this.toastTimer) {
+      window.clearTimeout(this.toastTimer);
+    }
+    this.els.toastText.textContent = message;
+    this.els.toastUndoBtn.hidden = !showUndo;
+    this.els.toast.classList.add('is-visible');
+
+    this.toastTimer = window.setTimeout(() => {
+      this.els.toast.classList.remove('is-visible');
+      this.els.toastUndoBtn.hidden = true;
+    }, showUndo ? 5500 : 3000);
+  }
+
+  startLoop() {
+    const tick = () => {
+      if (this.isPlaying && !this.sim.isComplete) {
+        this.sim.step(SPEED_STEPS[this.speedKey]);
+        this.renderer.render(this.sim);
+        this.updateStatusUI();
+      }
+      window.requestAnimationFrame(tick);
+    };
+    window.requestAnimationFrame(tick);
+  }
+}
+
+window.addEventListener('DOMContentLoaded', () => {
+  new SnowCrystalApp();
+});
