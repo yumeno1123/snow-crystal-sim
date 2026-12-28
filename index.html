@@ -4,7 +4,7 @@
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <title>Snow Crystal Atelier｜雪の結晶シミュレーター</title>
-    <link rel="stylesheet" href="./style.css?v=20261228-23" />
+    <link rel="stylesheet" href="./style.css?v=20261228-25" />
   </head>
   <body>
     <div class="app-shell">
@@ -96,6 +96,15 @@
             <div class="light-bar" role="toolbar" aria-label="鑑賞オプション">
               <div class="light-bar-actions">
                 <button
+                  id="btn-toggle-3d"
+                  type="button"
+                  class="light-chip"
+                  aria-pressed="false"
+                  title="3D立体表示に切り替えて360°回転鑑賞します"
+                >
+                  3D立体
+                </button>
+                <button
                   id="btn-slideshow"
                   type="button"
                   class="light-chip"
@@ -124,7 +133,7 @@
                   傾き連動
                 </button>
               </div>
-              <span class="light-bar-hint">なぞって光・回転 · ダブルタップで0°に戻す</span>
+              <span id="light-bar-hint" class="light-bar-hint">なぞって光・回転 · ダブルタップで0°に戻す</span>
             </div>
           </div>
 
@@ -394,6 +403,6 @@
       <button id="toast-undo" type="button" class="toast-undo" hidden>元に戻す</button>
     </div>
 
-    <script type="module" src="./src/main.js?v=20261228-23"></script>
+    <script type="module" src="./src/main.js?v=20261228-25"></script>
   </body>
 </html>

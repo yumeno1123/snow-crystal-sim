@@ -422,6 +422,10 @@ body.focus-mode #crystal-canvas {
   touch-action: none;
 }
 
+#crystal-canvas.is-3d {
+  touch-action: none;
+}
+
 /* 光・回転鑑賞バー */
 .light-bar {
   display: flex;
@@ -1524,6 +1528,17 @@ body.focus-mode .light-bar {
   max-width: calc(100% - 20px);
 }
 
+body.focus-mode .light-bar-actions {
+  flex-wrap: nowrap;
+  overflow-x: auto;
+  max-width: 100%;
+  scrollbar-width: none;
+}
+
+body.focus-mode .light-bar-actions::-webkit-scrollbar {
+  display: none;
+}
+
 body.focus-mode .light-bar-hint {
   display: none;
 }
@@ -1662,10 +1677,23 @@ body.focus-mode .toast {
     gap: 4px 8px;
   }
 
+  .light-bar-actions {
+    flex-wrap: nowrap;
+    overflow-x: auto;
+    max-width: 100%;
+    gap: 5px;
+    scrollbar-width: none;
+  }
+
+  .light-bar-actions::-webkit-scrollbar {
+    display: none;
+  }
+
   .light-chip {
     min-height: 32px;
-    padding: 4px 10px;
-    font-size: 0.76rem;
+    padding: 4px 9px;
+    font-size: 0.74rem;
+    flex-shrink: 0;
   }
 
   body:not(.focus-mode) .light-bar-hint {

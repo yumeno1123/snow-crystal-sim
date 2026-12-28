@@ -1804,3 +1804,147 @@ test('#39 bug-audit修正の再発防止（CSS変数・一期一会名・タッ�
   assert.match(mainJs, /function normalizeAngleDeltaDeg\(delta\)/);
   assert.match(mainJs, /normalizeAngleDeltaDeg\(beta - this\.tiltOrigin\.beta\)/);
 });
+
+test('#40 3D立体プレビュー（2D/3D切替・クォータニオン回転・テクスチャキャッシュ・非対応フォールバック・PNG/図鑑連携）が機能する', async () => {
+  const {
+    DEFAULT_3D_POSE,
+    quatNormalize,
+    quatMultiply,
+    quatFromAxisAngle,
+    quatFromEuler,
+    quatToMat3,
+    mat3Transpose,
+    computeSafeExportSize,
+    isWebGLSupported,
+    SnowCrystalRenderer3D,
+  } = await import('../src/renderer3d.js');
+
+  // 1. クォータニオン＆3×3回転行列の直交性・異常値耐性
+  assert.deepEqual(quatNormalize([0, 0, 0, 0]), [0, 0, 0, 1]);
+  assert.deepEqual(quatNormalize([NaN, Infinity, -Infinity, NaN]), [0, 0, 0, 1]);
+
+  const qBase = quatFromEuler(DEFAULT_3D_POSE.rotX, DEFAULT_3D_POSE.rotY, DEFAULT_3D_POSE.rotZ);
+  const qSpin = quatMultiply(quatFromAxisAngle(0, 1, 0, Math.PI * 0.75), qBase);
+  const rot = quatToMat3(qSpin);
+  const inv = mat3Transpose(rot);
+  for (let r = 0; r < 3; r++) {
+    for (let c = 0; c < 3; c++) {
+      let dot = 0;
+      for (let k = 0; k < 3; k++) {
+        dot += rot[k * 3 + r] * inv[c * 3 + k];
+      }
+      const expected = r === c ? 1 : 0;
+      assert.ok(
+        Math.abs(dot - expected) < 1e-5,
+        `回転行列とその転置の積が単位行列になること (${r},${c}: ${dot})`
+      );
+    }
+  }
+
+  // 2. 高精細PNG書き出しサイズのGPU上限クランプ
+  assert.equal(
+    computeSafeExportSize(1400, {
+      maxTextureSize: 4096,
+      maxViewportDim: 4096,
+      maxRenderbufferSize: 4096,
+    }),
+    1400
+  );
+  assert.equal(
+    computeSafeExportSize(1400, {
+      maxTextureSize: 1024,
+      maxViewportDim: 2048,
+      maxRenderbufferSize: 2048,
+    }),
+    1024
+  );
+  assert.equal(computeSafeExportSize(NaN, { maxTextureSize: 128 }), 256);
+
+  // 3. 3Dレンダラーの姿勢操作・リセット・非ブラウザ環境での安全な非対応判定
+  assert.equal(isWebGLSupported(), false);
+  const r3d = new SnowCrystalRenderer3D();
+  const initialPose = r3d.getPose();
+  r3d.applyScreenDrag(80, -45);
+  const draggedPose = r3d.getPose();
+  assert.notDeepEqual(draggedPose.quat, initialPose.quat);
+  assert.ok(Math.abs(draggedPose.lightElevation) <= 0.55 + 1e-9);
+  r3d.resetPose();
+  assert.deepEqual(r3d.getPose().quat, initialPose.quat);
+  assert.equal(r3d.getPose().lightAzimuth, DEFAULT_3D_POSE.lightAzimuth);
+
+  // 4. 2Dレンダラーの3D用テクスチャ生成・キャッシュ・再生成クリア・フォールバック委譲
+  withMockCanvasDocument(() => {
+    const sim = new SnowCrystalSimulation(48);
+    sim.reset({ temperature: -14.5, humidity: 76, seed: 4040 });
+    sim.step(60);
+
+    const canvas = globalThis.document.createElement('canvas');
+    canvas.width = 160;
+    canvas.height = 160;
+    const renderer = new SnowCrystalRenderer(canvas, 140);
+    const tex1 = renderer.buildSurfaceTextureData(sim);
+    const tex1Cached = renderer.buildSurfaceTextureData(sim);
+    assert.equal(tex1.size, 140);
+    assert.equal(tex1.version, tex1Cached.version, '同一状態では3Dテクスチャをキャッシュ再利用すること');
+
+    let nonZeroMask = 0;
+    for (let i = 1; i < tex1.data.length; i += 4) {
+      if (tex1.data[i] > 0) nonZeroMask++;
+    }
+    assert.ok(nonZeroMask > 80, `育った結晶の3Dマスクが生成されること (${nonZeroMask}px)`);
+
+    sim.step(20);
+    const tex2 = renderer.buildSurfaceTextureData(sim);
+    assert.equal(tex2.version, tex1.version + 1, '成長後は3Dテクスチャversionが更新されること');
+
+    sim.reset({ temperature: -14.5, humidity: 76, seed: 4041 });
+    const texReset = renderer.buildSurfaceTextureData(sim);
+    let resetMask = 0;
+    for (let i = 1; i < texReset.data.length; i += 4) {
+      if (texReset.data[i] > 0) resetMask++;
+    }
+    assert.ok(resetMask < nonZeroMask, '再生成時に前回結晶の3Dマスク残像が残らないこと');
+
+    // renderOverride が true なら委譲、false なら2D描画へ安全フォールバックすること
+    let overrideCalls = 0;
+    renderer.setRenderOverride(() => {
+      overrideCalls++;
+      return true;
+    });
+    renderer.render(sim);
+    assert.equal(overrideCalls, 1);
+
+    renderer.setRenderOverride(() => {
+      overrideCalls++;
+      return false;
+    });
+    renderer.render(sim);
+    assert.equal(overrideCalls, 2);
+  });
+
+  // 5. HTML / CSS / main.js / renderer3d.js のUI・スマホ1行保護・フォールバック・書き出し契約
+  const html = fs.readFileSync(path.join(ROOT_DIR, 'index.html'), 'utf8');
+  const css = fs.readFileSync(path.join(ROOT_DIR, 'style.css'), 'utf8');
+  const mainJs = fs.readFileSync(path.join(ROOT_DIR, 'src/main.js'), 'utf8');
+  const renderer3dJs = fs.readFileSync(path.join(ROOT_DIR, 'src/renderer3d.js'), 'utf8');
+
+  assert.match(html, /class="light-bar-actions"[\s\S]*?id="btn-toggle-3d"[\s\S]*?3D立体/);
+  assert.match(html, /id="light-bar-hint"/);
+  assert.match(css, /#crystal-canvas\.is-3d\s*\{[^}]*touch-action:\s*none;/s);
+  assert.match(
+    css,
+    /body\.focus-mode\s+\.light-bar-actions\s*\{[^}]*flex-wrap:\s*nowrap;[^}]*overflow-x:\s*auto;/s
+  );
+  assert.match(mainJs, /toggle3DMode\(\)/);
+  assert.match(mainJs, /fallbackTo2D\(/);
+  assert.match(mainJs, /this\.els\.toggle3DBtn\.disabled\s*=\s*true;/);
+  assert.match(mainJs, /this\.renderer3d\.captureThumbnail\(/);
+  assert.match(mainJs, /this\.renderer3d\.exportHighResPngBlob\(/);
+  assert.match(renderer3dJs, /webglcontextlost/);
+  assert.match(renderer3dJs, /webglcontextrestored/);
+  assert.match(renderer3dJs, /UNPACK_FLIP_Y_WEBGL/);
+  assert.match(renderer3dJs, /float sMax\(/);
+  assert.match(renderer3dJs, /smoothSignZ/);
+  assert.match(renderer3dJs, /smoothstep\(0\.04,\s*0\.26,\s*NoV\)/);
+  assert.doesNotMatch(renderer3dJs, /if\s*\(hitHalfH\s*<\s*0\.001\)/);
+});

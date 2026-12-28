@@ -10,11 +10,16 @@ import {
   describeHumidity,
   createRandomSeed,
   createRandomCondition,
-} from './presets.js?v=20261228-23';
-import { SnowCrystalSimulation } from './simulation.js?v=20261228-23';
-import { SnowCrystalRenderer, MAX_LIGHT_ELEVATION } from './renderer.js?v=20261228-23';
-import { CrystalGallery, STORAGE_KEY, isSafeThumbnailUrl } from './gallery.js?v=20261228-23';
-import { ConditionDiagram } from './diagram.js?v=20261228-23';
+} from './presets.js?v=20261228-25';
+import { SnowCrystalSimulation } from './simulation.js?v=20261228-25';
+import { SnowCrystalRenderer, MAX_LIGHT_ELEVATION } from './renderer.js?v=20261228-25';
+import {
+  SnowCrystalRenderer3D,
+  DEFAULT_3D_POSE,
+  isWebGLSupported,
+} from './renderer3d.js?v=20261228-25';
+import { CrystalGallery, STORAGE_KEY, isSafeThumbnailUrl } from './gallery.js?v=20261228-25';
+import { ConditionDiagram } from './diagram.js?v=20261228-25';
 import {
   STAMP_STORAGE_KEY,
   STAMP_CATALOG,
@@ -23,7 +28,7 @@ import {
   classifyPresetByCondition,
   classifyCrystalStamp,
   StampBook,
-} from './stamps.js?v=20261228-23';
+} from './stamps.js?v=20261228-25';
 
 const SPEED_STEPS = {
   slow: 4,
@@ -36,6 +41,16 @@ const DOUBLE_TAP_MAX_DIST = 28;
 const TILT_FALLBACK_TIMEOUT_MS = 1800;
 const TILT_UNAVAILABLE_MSG =
   'この環境では傾きセンサーを使えません（なぞり操作やきらめき回転でお楽しみください）';
+const WEBGL_UNAVAILABLE_MSG =
+  'お使いのブラウザでは3D立体表示に対応していないため、2D表示のままお楽しみいただけます';
+const WEBGL_LOST_MSG =
+  '省電力などの影響で3D表示が中断されたため、2D表示へ戻しました';
+const HINT_TEXT_2D = 'なぞって光・回転 · ダブルタップで0°に戻す';
+const HINT_TEXT_3D = 'なぞって360°回転 · ダブルタップで基準角度に戻す';
+const ARIA_LABEL_2D =
+  'リアルタイムに成長する雪の結晶（なぞって光と角度を操作、ダブルタップで戻す）';
+const ARIA_LABEL_3D =
+  '3D立体表示の雪の結晶（なぞって360°回転、ダブルタップで基準角度に戻す）';
 
 const DRAG_SENSITIVITY = {
   thresholdPx: 4,
@@ -43,6 +58,7 @@ const DRAG_SENSITIVITY = {
   crystal: 0.0085,
   lightAzimuth: 0.015,
   lightElevation: 0.0075,
+  orbit3d: 0.011,
 };
 
 const AUTO_SPIN = {
@@ -50,6 +66,11 @@ const AUTO_SPIN = {
   lightRadPerSec: 0.62,
   elevationFreq: 0.55,
   elevationAmp: 0.28,
+  orbitYawRadPerSec: 0.42,
+  orbitPitchFreq: 0.52,
+  orbitPitchAmp: 0.34,
+  orbitRollFreq: 0.35,
+  orbitRollAmp: 0.14,
 };
 
 const TILT_CONFIG = {
@@ -57,6 +78,9 @@ const TILT_CONFIG = {
   azimuthRange: 1.45,
   elevationRange: 0.48,
   crystalRange: 0.42,
+  orbitPitchRange: 0.65,
+  orbitYawRange: 0.72,
+  orbitRollRange: 0.14,
   smoothing: 0.28,
   minRenderDelta: 0.0025,
 };
@@ -308,6 +332,10 @@ class SnowCrystalApp {
     this.lastCanvasTap = null;
     this.boundHandleDeviceOrientation = (e) => this.handleDeviceOrientation(e);
 
+    this.is3DMode = false;
+    this.renderer3d = null;
+    this.tilt3DTarget = this.createDefaultTilt3DTarget();
+
     this.isSlideshowActive = false;
     this.slideshowDwellTimer = null;
     this.slideshowFadeTimer = null;
@@ -372,9 +400,11 @@ class SnowCrystalApp {
       focusPngBtn: document.getElementById('focus-btn-png'),
       focusExitBtn: document.getElementById('focus-btn-exit'),
       canvasFrame: document.querySelector('.canvas-frame'),
+      toggle3DBtn: document.getElementById('btn-toggle-3d'),
       slideshowBtn: document.getElementById('btn-slideshow'),
       autoSpinBtn: document.getElementById('btn-auto-spin'),
       tiltSensorBtn: document.getElementById('btn-tilt-sensor'),
+      lightBarHint: document.getElementById('light-bar-hint'),
       presetList: document.getElementById('preset-list'),
       presetDescription: document.getElementById('preset-description'),
       randomBtn: document.getElementById('btn-random'),
@@ -477,6 +507,9 @@ class SnowCrystalApp {
     this.els.focusModeBtn.addEventListener('click', () => this.setFocusMode(true));
     this.els.focusExitBtn.addEventListener('click', () => this.setFocusMode(false));
 
+    if (this.els.toggle3DBtn) {
+      this.els.toggle3DBtn.addEventListener('click', () => this.toggle3DMode());
+    }
     if (this.els.slideshowBtn) {
       this.els.slideshowBtn.addEventListener('click', () => this.toggleSlideshow());
     }
@@ -992,10 +1025,14 @@ class SnowCrystalApp {
         const totalY = e.clientY - drag.startY;
         const dist = Math.hypot(totalX, totalY);
         const isNormalTouch = e.pointerType === 'touch' && !this.isFocusMode;
-        const minDist = isNormalTouch
-          ? DRAG_SENSITIVITY.touchScrollThresholdPx
-          : DRAG_SENSITIVITY.thresholdPx;
-        if (dist < minDist || (isNormalTouch && Math.abs(totalX) < Math.abs(totalY))) {
+        const minDist =
+          isNormalTouch && !this.is3DMode
+            ? DRAG_SENSITIVITY.touchScrollThresholdPx
+            : DRAG_SENSITIVITY.thresholdPx;
+        if (
+          dist < minDist ||
+          (isNormalTouch && !this.is3DMode && Math.abs(totalX) < Math.abs(totalY))
+        ) {
           return;
         }
         drag.moved = true;
@@ -1003,16 +1040,20 @@ class SnowCrystalApp {
         this.interruptAutoViewForManualDrag();
       }
 
-      const pose = this.renderer.getViewPose();
-      this.renderer.setViewPose({
-        crystalAngle: pose.crystalAngle + dx * DRAG_SENSITIVITY.crystal,
-        lightAzimuth: pose.lightAzimuth + dx * DRAG_SENSITIVITY.lightAzimuth,
-        lightElevation: clamp(
-          pose.lightElevation - dy * DRAG_SENSITIVITY.lightElevation,
-          -MAX_LIGHT_ELEVATION,
-          MAX_LIGHT_ELEVATION
-        ),
-      });
+      if (this.is3DMode && this.renderer3d) {
+        this.renderer3d.applyScreenDrag(dx, dy, DRAG_SENSITIVITY.orbit3d);
+      } else {
+        const pose = this.renderer.getViewPose();
+        this.renderer.setViewPose({
+          crystalAngle: pose.crystalAngle + dx * DRAG_SENSITIVITY.crystal,
+          lightAzimuth: pose.lightAzimuth + dx * DRAG_SENSITIVITY.lightAzimuth,
+          lightElevation: clamp(
+            pose.lightElevation - dy * DRAG_SENSITIVITY.lightElevation,
+            -MAX_LIGHT_ELEVATION,
+            MAX_LIGHT_ELEVATION
+          ),
+        });
+      }
       this.requestPoseRender();
     });
 
@@ -1080,16 +1121,41 @@ class SnowCrystalApp {
     }
   }
 
-  handleCanvasDoubleTap() {
-    this.renderer.resetViewPose();
+  createDefaultTilt3DTarget() {
+    return {
+      rotX: DEFAULT_3D_POSE.rotX,
+      rotY: DEFAULT_3D_POSE.rotY,
+      rotZ: DEFAULT_3D_POSE.rotZ,
+    };
+  }
+
+  reset3DViewState() {
+    if (this.renderer3d) {
+      this.renderer3d.resetPose();
+    }
+    this.tilt3DTarget = this.createDefaultTilt3DTarget();
     this.spinPhase = 0;
+  }
+
+  handleCanvasDoubleTap() {
+    const in3D = Boolean(this.is3DMode && this.renderer3d);
+    if (in3D) {
+      this.reset3DViewState();
+    } else {
+      this.renderer.resetViewPose();
+      this.spinPhase = 0;
+    }
     this.requestPoseRender();
     if (this.isTiltEnabled) {
       this.tiltOrigin = null;
-      this.showToast('今の持ち方を基準（0°）に合わせました');
+      this.showToast(
+        in3D ? '今の持ち方を基準角度に合わせました' : '今の持ち方を基準（0°）に合わせました'
+      );
       return;
     }
-    this.showToast('光と結晶の角度を標準（0°）に戻しました');
+    this.showToast(
+      in3D ? '3D角度を基準の立体角度に戻しました' : '光と結晶の角度を標準（0°）に戻しました'
+    );
   }
 
   toggleAutoSpin() {
@@ -1212,6 +1278,32 @@ class SnowCrystalApp {
       -MAX_LIGHT_ELEVATION,
       MAX_LIGHT_ELEVATION
     );
+
+    if (this.is3DMode && this.renderer3d) {
+      const targetRotX = DEFAULT_3D_POSE.rotX - normBeta * TILT_CONFIG.orbitPitchRange;
+      const targetRotY = DEFAULT_3D_POSE.rotY + normGamma * TILT_CONFIG.orbitYawRange;
+      const targetRotZ = normGamma * TILT_CONFIG.orbitRollRange;
+      const s = TILT_CONFIG.smoothing;
+      const nextRotX = this.tilt3DTarget.rotX + (targetRotX - this.tilt3DTarget.rotX) * s;
+      const nextRotY = this.tilt3DTarget.rotY + (targetRotY - this.tilt3DTarget.rotY) * s;
+      const nextRotZ = this.tilt3DTarget.rotZ + (targetRotZ - this.tilt3DTarget.rotZ) * s;
+      const pose3d = this.renderer3d.getPose();
+      const nextAzimuth = pose3d.lightAzimuth + (targetAzimuth - pose3d.lightAzimuth) * s;
+      const nextElevation = pose3d.lightElevation + (targetElevation - pose3d.lightElevation) * s;
+      const delta =
+        Math.abs(nextRotX - this.tilt3DTarget.rotX) +
+        Math.abs(nextRotY - this.tilt3DTarget.rotY) +
+        Math.abs(nextRotZ - this.tilt3DTarget.rotZ) +
+        Math.abs(nextAzimuth - pose3d.lightAzimuth) +
+        Math.abs(nextElevation - pose3d.lightElevation);
+      if (delta < TILT_CONFIG.minRenderDelta) return;
+
+      this.tilt3DTarget = { rotX: nextRotX, rotY: nextRotY, rotZ: nextRotZ };
+      this.renderer3d.setEulerPose(nextRotX, nextRotY, nextRotZ, nextAzimuth, nextElevation);
+      this.requestPoseRender();
+      return;
+    }
+
     const targetCrystal = normGamma * TILT_CONFIG.crystalRange;
 
     const current = this.renderer.getViewPose();
@@ -1337,10 +1429,80 @@ class SnowCrystalApp {
     this.updateStatusUI();
   }
 
+  render3DFrame(sim) {
+    if (!this.is3DMode || !this.renderer3d) return false;
+    const surface = this.renderer.buildSurfaceTextureData(sim);
+    const ok = this.renderer3d.renderToCanvas(this.canvas, surface, this.renderer.theme);
+    if (!ok) {
+      this.fallbackTo2D(WEBGL_LOST_MSG);
+      return false;
+    }
+    return true;
+  }
+
+  fallbackTo2D(message = null) {
+    this.is3DMode = false;
+    this.renderer.setRenderOverride(null);
+    this.updateLightControlsUI();
+    if (message) {
+      this.showToast(message);
+    }
+  }
+
+  toggle3DMode() {
+    if (this.isExporting) return;
+    this.cancelCanvasDrag();
+    if (this.is3DMode) {
+      this.fallbackTo2D('2D顕微鏡表示に切り替えました');
+      this.renderer.render(this.sim);
+      return;
+    }
+
+    if (!this.renderer3d) {
+      if (!isWebGLSupported()) {
+        this.showToast(WEBGL_UNAVAILABLE_MSG);
+        return;
+      }
+      this.renderer3d = new SnowCrystalRenderer3D({
+        onContextLost: () => {
+          if (this.is3DMode) {
+            this.fallbackTo2D(WEBGL_LOST_MSG);
+            this.renderer.render(this.sim);
+          }
+        },
+      });
+    }
+
+    if (!this.renderer3d.ensureContext()) {
+      this.showToast(WEBGL_UNAVAILABLE_MSG);
+      return;
+    }
+
+    this.reset3DViewState();
+    if (this.isTiltEnabled) {
+      this.tiltOrigin = null;
+    }
+    this.is3DMode = true;
+    this.renderer.setRenderOverride((sim) => this.render3DFrame(sim));
+    this.updateLightControlsUI();
+    this.renderer.render(this.sim);
+    if (this.is3DMode) {
+      this.showToast('3D立体表示に切り替えました（なぞって360°回転）');
+    }
+  }
+
   updateLightControlsUI() {
+    syncToggleButton(this.els.toggle3DBtn, this.is3DMode);
     syncToggleButton(this.els.slideshowBtn, this.isSlideshowActive);
     syncToggleButton(this.els.autoSpinBtn, this.isAutoSpinning);
     syncToggleButton(this.els.tiltSensorBtn, this.isTiltEnabled);
+    if (this.canvas) {
+      this.canvas.classList.toggle('is-3d', this.is3DMode);
+      this.canvas.setAttribute('aria-label', this.is3DMode ? ARIA_LABEL_3D : ARIA_LABEL_2D);
+    }
+    if (this.els.lightBarHint) {
+      this.els.lightBarHint.textContent = this.is3DMode ? HINT_TEXT_3D : HINT_TEXT_2D;
+    }
   }
 
   cancelPoseRender() {
@@ -1725,7 +1887,14 @@ class SnowCrystalApp {
       return;
     }
 
-    const thumbnail = this.renderer.captureThumbnail();
+    let thumbnail = null;
+    if (this.is3DMode && this.renderer3d) {
+      const surface = this.renderer.buildSurfaceTextureData(this.sim);
+      thumbnail = this.renderer3d.captureThumbnail(surface, this.renderer.theme);
+    }
+    if (!thumbnail) {
+      thumbnail = this.renderer.captureThumbnail();
+    }
     const result = this.gallery.add({
       name: this.getCurrentCrystalName(),
       temperature: this.sim.temperature,
@@ -1768,6 +1937,8 @@ class SnowCrystalApp {
       seed: this.sim.seed,
     };
     const exportPose = this.renderer.getViewPose();
+    const exportIn3D = this.is3DMode && Boolean(this.renderer3d);
+    const exportPose3D = exportIn3D ? this.renderer3d.getPose() : null;
     this.stopLoop();
     this.lastSpinTime = null;
 
@@ -1776,11 +1947,28 @@ class SnowCrystalApp {
       btn.disabled = true;
       btn.textContent = '書き出し中…';
     }
+    if (this.els.toggle3DBtn) {
+      this.els.toggle3DBtn.disabled = true;
+    }
 
     window.setTimeout(async () => {
       let objectUrl = null;
       try {
-        const result = await this.renderer.exportHighResPngBlob(this.sim, 1400, exportPose);
+        let result;
+        let exportedSize = 1400;
+        if (exportIn3D) {
+          const surface = this.renderer.buildSurfaceTextureData(this.sim);
+          const res3d = await this.renderer3d.exportHighResPngBlob(
+            surface,
+            this.renderer.theme,
+            1400,
+            exportPose3D
+          );
+          result = res3d.blob || res3d.dataUrl;
+          exportedSize = res3d.size || 1400;
+        } else {
+          result = await this.renderer.exportHighResPngBlob(this.sim, 1400, exportPose);
+        }
         const link = document.createElement('a');
         const tempVal = exportMeta.temperature;
         const signPrefix = tempVal < 0 ? 'm' : '';
@@ -1797,7 +1985,11 @@ class SnowCrystalApp {
         document.body.appendChild(link);
         link.click();
         link.remove();
-        this.showToast('高精細PNG画像（1400×1400）を書き出しました');
+        this.showToast(
+          exportIn3D
+            ? `3D高精細PNG画像（${exportedSize}×${exportedSize}）を書き出しました`
+            : '高精細PNG画像（1400×1400）を書き出しました'
+        );
       } catch {
         this.showToast('画像の書き出しに失敗しました。もう一度お試しください。');
       } finally {
@@ -1809,6 +2001,12 @@ class SnowCrystalApp {
         for (const btn of exportButtons) {
           btn.disabled = false;
           btn.textContent = 'PNG保存';
+        }
+        if (this.els.toggle3DBtn) {
+          this.els.toggle3DBtn.disabled = false;
+        }
+        if (exportIn3D && this.is3DMode) {
+          this.renderer.render(this.sim);
         }
         if (this.needsAnimationLoop()) {
           this.scheduleLoop();
@@ -1977,12 +2175,26 @@ class SnowCrystalApp {
             : Math.min(0.05, Math.max(0, (now - this.lastSpinTime) / 1000));
         this.lastSpinTime = now;
         this.spinPhase += dt;
-        const pose = this.renderer.getViewPose();
-        this.renderer.setViewPose({
-          crystalAngle: pose.crystalAngle + dt * AUTO_SPIN.crystalRadPerSec,
-          lightAzimuth: pose.lightAzimuth + dt * AUTO_SPIN.lightRadPerSec,
-          lightElevation: Math.sin(this.spinPhase * AUTO_SPIN.elevationFreq) * AUTO_SPIN.elevationAmp,
-        });
+        if (this.is3DMode && this.renderer3d) {
+          const pose3d = this.renderer3d.getPose();
+          const nextYaw = pose3d.spinYaw + dt * AUTO_SPIN.orbitYawRadPerSec;
+          const nextPitch =
+            DEFAULT_3D_POSE.rotX +
+            Math.sin(this.spinPhase * AUTO_SPIN.orbitPitchFreq) * AUTO_SPIN.orbitPitchAmp;
+          const nextRoll =
+            Math.sin(this.spinPhase * AUTO_SPIN.orbitRollFreq) * AUTO_SPIN.orbitRollAmp;
+          const nextLightAz = pose3d.lightAzimuth + dt * AUTO_SPIN.lightRadPerSec;
+          const nextLightEl =
+            Math.sin(this.spinPhase * AUTO_SPIN.elevationFreq) * AUTO_SPIN.elevationAmp;
+          this.renderer3d.setEulerPose(nextPitch, nextYaw, nextRoll, nextLightAz, nextLightEl);
+        } else {
+          const pose = this.renderer.getViewPose();
+          this.renderer.setViewPose({
+            crystalAngle: pose.crystalAngle + dt * AUTO_SPIN.crystalRadPerSec,
+            lightAzimuth: pose.lightAzimuth + dt * AUTO_SPIN.lightRadPerSec,
+            lightElevation: Math.sin(this.spinPhase * AUTO_SPIN.elevationFreq) * AUTO_SPIN.elevationAmp,
+          });
+        }
       } else {
         this.lastSpinTime = null;
       }

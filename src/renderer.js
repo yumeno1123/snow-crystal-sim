@@ -1,4 +1,4 @@
-import { BACKDROP_THEMES } from './presets.js?v=20261228-23';
+import { BACKDROP_THEMES } from './presets.js?v=20261228-25';
 
 const TWO_INV_SQRT3 = 2 / Math.sqrt(3);
 const HIST_BINS = 64;
@@ -822,6 +822,15 @@ export class SnowCrystalRenderer {
     this.crystalAngle = 0;
     this.lightAzimuth = 0;
     this.lightElevation = 0;
+
+    this.surfaceTexData = null;
+    this.surfaceTexCacheKey = '';
+    this.surfaceTexVersion = 0;
+    this.renderOverride = null;
+  }
+
+  setRenderOverride(fn) {
+    this.renderOverride = typeof fn === 'function' ? fn : null;
   }
 
   setTheme(themeId) {
@@ -1387,7 +1396,89 @@ export class SnowCrystalRenderer {
     applySpecularBloom(data, bloomA, bloomB, bw, bh, size, bounds, bloomStrength);
   }
 
+  /**
+   * 3D描画用に結晶の高さ・輪郭マスク・鮮度を RGBA8 テクスチャ配列へパックして返す（同状態はキャッシュ再利用）
+   */
+  buildSurfaceTextureData(sim) {
+    const size = this.bufferSize;
+    const cacheKey = `${sim.radius}|${sim.stepCount}|${sim.frozenCellCount}|${sim.seed}|${sim.temperature}|${sim.humidity}`;
+    if (this.surfaceTexData && this.surfaceTexCacheKey === cacheKey) {
+      return {
+        data: this.surfaceTexData,
+        size,
+        version: this.surfaceTexVersion,
+      };
+    }
+
+    this.ensureCellBuffers(sim);
+    const map = this.ensurePixelMap(sim);
+    const { i0Arr, i1Arr, i2Arr, w0Arr, w1Arr, w2Arr, distHexArr, pxPerHex } = map;
+    const heightBuf = this.heightBuf;
+    const freshnessBuf = this.freshnessBuf;
+    const attached = sim.attached;
+
+    if (!this.surfaceTexData || this.surfaceTexData.length !== size * size * 4) {
+      this.surfaceTexData = new Uint8Array(size * size * 4);
+    }
+    const tex = this.surfaceTexData;
+    tex.fill(0);
+
+    const bounds = computeActiveBounds(sim, size, pxPerHex, 4, 1);
+    const { activeHexR, padMinY, padMaxY, padMinX, padMaxX } = bounds;
+
+    for (let py = padMinY; py <= padMaxY; py++) {
+      const rowBase = py * size;
+      for (let px = padMinX; px <= padMaxX; px++) {
+        const pIdx = rowBase + px;
+        if (distHexArr[pIdx] > activeHexR) continue;
+
+        const i0 = i0Arr[pIdx];
+        const i1 = i1Arr[pIdx];
+        const i2 = i2Arr[pIdx];
+        const f0 = i0 >= 0 ? attached[i0] : 0;
+        const f1 = i1 >= 0 ? attached[i1] : 0;
+        const f2 = i2 >= 0 ? attached[i2] : 0;
+        if ((f0 | f1 | f2) === 0) continue;
+
+        const w0 = w0Arr[pIdx];
+        const w1 = w1Arr[pIdx];
+        const w2 = w2Arr[pIdx];
+        const mask = (f0 ? w0 : 0) + (f1 ? w1 : 0) + (f2 ? w2 : 0);
+        if (mask <= 0.05) continue;
+
+        const invMask = 1 / mask;
+        const hSum =
+          (f0 ? w0 * heightBuf[i0] : 0) +
+          (f1 ? w1 * heightBuf[i1] : 0) +
+          (f2 ? w2 * heightBuf[i2] : 0);
+        const hVal = hSum * invMask * smoothstep(0.16, 0.55, mask);
+        const frSum =
+          (f0 ? w0 * freshnessBuf[i0] : 0) +
+          (f1 ? w1 * freshnessBuf[i1] : 0) +
+          (f2 ? w2 * freshnessBuf[i2] : 0);
+        const fVal = frSum * invMask;
+
+        const ptr = pIdx * 4;
+        tex[ptr] = clamp(Math.round((hVal / 1.38) * 255), 0, 255);
+        tex[ptr + 1] = clamp(Math.round(mask * 255), 0, 255);
+        tex[ptr + 2] = clamp(Math.round(fVal * 255), 0, 255);
+        tex[ptr + 3] = 255;
+      }
+    }
+
+    this.surfaceTexCacheKey = cacheKey;
+    this.surfaceTexVersion += 1;
+    return {
+      data: tex,
+      size,
+      version: this.surfaceTexVersion,
+    };
+  }
+
   render(sim) {
+    if (this.renderOverride && this.renderOverride(sim)) {
+      return;
+    }
     this.renderFast(sim);
     this.offCtx.putImageData(this.imageData, 0, 0);
 
