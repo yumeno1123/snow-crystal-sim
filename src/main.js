@@ -10,16 +10,17 @@ import {
   describeHumidity,
   createRandomSeed,
   createRandomCondition,
-} from './presets.js?v=20261228-28';
-import { SnowCrystalSimulation } from './simulation.js?v=20261228-28';
-import { SnowCrystalRenderer, MAX_LIGHT_ELEVATION } from './renderer.js?v=20261228-28';
+} from './presets.js?v=20261228-29';
+import { SnowCrystalSimulation } from './simulation.js?v=20261228-29';
+import { SnowCrystalRenderer, MAX_LIGHT_ELEVATION } from './renderer.js?v=20261228-29';
 import {
   SnowCrystalRenderer3D,
   DEFAULT_3D_POSE,
+  quatFromEuler,
   isWebGLSupported,
-} from './renderer3d.js?v=20261228-28';
-import { CrystalGallery, STORAGE_KEY, isSafeThumbnailUrl } from './gallery.js?v=20261228-28';
-import { ConditionDiagram } from './diagram.js?v=20261228-28';
+} from './renderer3d.js?v=20261228-29';
+import { CrystalGallery, STORAGE_KEY, isSafeThumbnailUrl } from './gallery.js?v=20261228-29';
+import { ConditionDiagram } from './diagram.js?v=20261228-29';
 import {
   STAMP_STORAGE_KEY,
   STAMP_CATALOG,
@@ -28,7 +29,13 @@ import {
   classifyPresetByCondition,
   classifyCrystalStamp,
   StampBook,
-} from './stamps.js?v=20261228-28';
+} from './stamps.js?v=20261228-29';
+
+const DEFAULT_3D_QUAT = quatFromEuler(
+  DEFAULT_3D_POSE.rotX,
+  DEFAULT_3D_POSE.rotY,
+  DEFAULT_3D_POSE.rotZ
+);
 
 const SPEED_STEPS = {
   slow: 4,
@@ -294,6 +301,12 @@ function createStampIconSvg(stampId) {
   return svg;
 }
 
+function syncRightScrollCue(wrapEl, scrollEl) {
+  if (!wrapEl || !scrollEl) return;
+  const hasMoreRight = scrollEl.scrollWidth - scrollEl.clientWidth - scrollEl.scrollLeft > 4;
+  wrapEl.classList.toggle('is-scrollable-right', hasMoreRight);
+}
+
 class SnowCrystalApp {
   constructor() {
     this.sim = new SnowCrystalSimulation(152);
@@ -360,6 +373,7 @@ class SnowCrystalApp {
     this.renderGallery();
     this.resizeCanvas();
     this.updateDriftScrollCue();
+    this.updateLightScrollCue();
     this.renderer.render(this.sim);
     this.updateStatusUI();
     this.scheduleLoop();
@@ -377,7 +391,12 @@ class SnowCrystalApp {
       stageTriviaCond: document.getElementById('stage-trivia-cond'),
       stageTriviaCloseBtn: document.getElementById('btn-stage-trivia-close'),
       openStampBookBtn: document.getElementById('btn-open-stamp-book'),
+      jumpStampsBtn: document.getElementById('btn-jump-stamps'),
+      jumpGalleryBtn: document.getElementById('btn-jump-gallery'),
+      headerStampCount: document.getElementById('header-stamp-count'),
+      headerGalleryCount: document.getElementById('header-gallery-count'),
       stampSection: document.getElementById('stamp-section'),
+      gallerySection: document.getElementById('gallery-section'),
       stampCount: document.getElementById('stamp-count'),
       stampGrid: document.getElementById('stamp-grid'),
       stampDetailName: document.getElementById('stamp-detail-name'),
@@ -400,10 +419,13 @@ class SnowCrystalApp {
       focusPngBtn: document.getElementById('focus-btn-png'),
       focusExitBtn: document.getElementById('focus-btn-exit'),
       canvasFrame: document.querySelector('.canvas-frame'),
+      lightBarScroll: document.getElementById('light-bar-scroll'),
+      lightBarActions: document.getElementById('light-bar-actions'),
       toggle3DBtn: document.getElementById('btn-toggle-3d'),
       slideshowBtn: document.getElementById('btn-slideshow'),
       autoSpinBtn: document.getElementById('btn-auto-spin'),
       tiltSensorBtn: document.getElementById('btn-tilt-sensor'),
+      resetPoseBtn: document.getElementById('btn-reset-pose'),
       lightBarHint: document.getElementById('light-bar-hint'),
       presetList: document.getElementById('preset-list'),
       presetDescription: document.getElementById('preset-description'),
@@ -425,6 +447,7 @@ class SnowCrystalApp {
       speedButtons: Array.from(document.querySelectorAll('[data-speed]')),
       galleryGrid: document.getElementById('gallery-grid'),
       galleryEmpty: document.getElementById('gallery-empty'),
+      emptySaveBtn: document.getElementById('btn-empty-save'),
       galleryCount: document.getElementById('gallery-count'),
       toast: document.getElementById('toast'),
       toastText: document.getElementById('toast-text'),
@@ -501,6 +524,19 @@ class SnowCrystalApp {
     if (this.els.focusSaveBtn) {
       this.els.focusSaveBtn.addEventListener('click', () => this.saveToGallery());
     }
+    if (this.els.emptySaveBtn) {
+      this.els.emptySaveBtn.addEventListener('click', () => this.saveToGallery());
+    }
+    if (this.els.jumpStampsBtn) {
+      this.els.jumpStampsBtn.addEventListener('click', () => {
+        this.els.stampSection?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+      });
+    }
+    if (this.els.jumpGalleryBtn) {
+      this.els.jumpGalleryBtn.addEventListener('click', () => {
+        this.els.gallerySection?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+      });
+    }
     this.els.exportPngBtn.addEventListener('click', () => this.exportPng());
     this.els.focusPngBtn.addEventListener('click', () => this.exportPng());
 
@@ -519,6 +555,17 @@ class SnowCrystalApp {
     if (this.els.tiltSensorBtn) {
       this.els.tiltSensorBtn.hidden = !isTiltSensorSupported();
       this.els.tiltSensorBtn.addEventListener('click', () => this.toggleTiltSensor());
+    }
+    if (this.els.resetPoseBtn) {
+      this.els.resetPoseBtn.addEventListener('click', () => {
+        if (this.isExporting) return;
+        this.handleCanvasDoubleTap();
+      });
+    }
+    if (this.els.lightBarActions) {
+      this.els.lightBarActions.addEventListener('scroll', () => this.updateLightScrollCue(), {
+        passive: true,
+      });
     }
     this.bindCanvasLightEvents();
 
@@ -539,6 +586,14 @@ class SnowCrystalApp {
     if (this.els.stageTriviaCloseBtn) {
       this.els.stageTriviaCloseBtn.addEventListener('click', () => this.closeStageTrivia());
     }
+    document.addEventListener('pointerdown', (e) => {
+      if (!this.isStageTriviaOpen) return;
+      const target = e.target;
+      if (this.els.stageTriviaCard?.contains(target) || this.els.crystalNameBadge?.contains(target)) {
+        return;
+      }
+      this.closeStageTrivia();
+    });
     if (this.els.openStampBookBtn) {
       this.els.openStampBookBtn.addEventListener('click', () => {
         const stampId = this.getCurrentStampId();
@@ -604,6 +659,7 @@ class SnowCrystalApp {
     window.addEventListener('resize', () => {
       this.resizeCanvas();
       this.updateDriftScrollCue();
+      this.updateLightScrollCue();
     });
 
     window.addEventListener('blur', () => {
@@ -808,10 +864,11 @@ class SnowCrystalApp {
   }
 
   updateDriftScrollCue() {
-    if (!this.els.autoDriftScroll || !this.els.autoDriftGroup) return;
-    const el = this.els.autoDriftGroup;
-    const hasMoreRight = el.scrollWidth - el.clientWidth - el.scrollLeft > 4;
-    this.els.autoDriftScroll.classList.toggle('is-scrollable-right', hasMoreRight);
+    syncRightScrollCue(this.els.autoDriftScroll, this.els.autoDriftGroup);
+  }
+
+  updateLightScrollCue() {
+    syncRightScrollCue(this.els.lightBarScroll, this.els.lightBarActions);
   }
 
   startSimulation(conditions, presetId = null) {
@@ -1054,6 +1111,7 @@ class SnowCrystalApp {
           ),
         });
       }
+      this.updateResetPoseButton();
       this.requestPoseRender();
     });
 
@@ -1137,6 +1195,39 @@ class SnowCrystalApp {
     this.spinPhase = 0;
   }
 
+  isPoseModified() {
+    if (this.isAutoSpinning) return false;
+    if (this.is3DMode && this.renderer3d) {
+      const pose = this.renderer3d.getPose();
+      const q = pose.quat;
+      const dot =
+        q[0] * DEFAULT_3D_QUAT[0] +
+        q[1] * DEFAULT_3D_QUAT[1] +
+        q[2] * DEFAULT_3D_QUAT[2] +
+        q[3] * DEFAULT_3D_QUAT[3];
+      return (
+        Math.abs(dot) < 0.9992 ||
+        Math.abs(pose.lightAzimuth - DEFAULT_3D_POSE.lightAzimuth) > 0.03 ||
+        Math.abs(pose.lightElevation - DEFAULT_3D_POSE.lightElevation) > 0.03
+      );
+    }
+    const pose = this.renderer.getViewPose();
+    return (
+      Math.abs(pose.crystalAngle) > 0.02 ||
+      Math.abs(pose.lightAzimuth) > 0.02 ||
+      Math.abs(pose.lightElevation) > 0.02
+    );
+  }
+
+  updateResetPoseButton() {
+    const btn = this.els.resetPoseBtn;
+    if (!btn) return;
+    const shouldShow = this.isPoseModified();
+    if (btn.hidden === !shouldShow) return;
+    btn.hidden = !shouldShow;
+    this.updateLightScrollCue();
+  }
+
   handleCanvasDoubleTap() {
     const in3D = Boolean(this.is3DMode && this.renderer3d);
     if (in3D) {
@@ -1145,6 +1236,7 @@ class SnowCrystalApp {
       this.renderer.resetViewPose();
       this.spinPhase = 0;
     }
+    this.updateResetPoseButton();
     this.requestPoseRender();
     if (this.isTiltEnabled) {
       this.tiltOrigin = null;
@@ -1503,6 +1595,8 @@ class SnowCrystalApp {
     if (this.els.lightBarHint) {
       this.els.lightBarHint.textContent = this.is3DMode ? HINT_TEXT_3D : HINT_TEXT_2D;
     }
+    this.updateResetPoseButton();
+    this.updateLightScrollCue();
   }
 
   cancelPoseRender() {
@@ -1557,6 +1651,7 @@ class SnowCrystalApp {
       if (!enabled) {
         this.updateDriftScrollCue();
       }
+      this.updateLightScrollCue();
     });
   }
 
@@ -1757,6 +1852,10 @@ class SnowCrystalApp {
       ? `${collectedCount} / ${totalCount} 達成`
       : `${collectedCount} / ${totalCount}`;
     this.els.stampCount.dataset.complete = isComplete ? 'true' : 'false';
+    if (this.els.headerStampCount) {
+      this.els.headerStampCount.textContent = `${collectedCount}/${totalCount}`;
+      this.els.headerStampCount.dataset.complete = isComplete ? 'true' : 'false';
+    }
 
     this.els.stampGrid.innerHTML = '';
     for (const stamp of STAMP_CATALOG) {
@@ -1950,6 +2049,9 @@ class SnowCrystalApp {
     if (this.els.toggle3DBtn) {
       this.els.toggle3DBtn.disabled = true;
     }
+    if (this.els.resetPoseBtn) {
+      this.els.resetPoseBtn.disabled = true;
+    }
 
     window.setTimeout(async () => {
       let objectUrl = null;
@@ -2004,6 +2106,9 @@ class SnowCrystalApp {
         }
         if (this.els.toggle3DBtn) {
           this.els.toggle3DBtn.disabled = false;
+        }
+        if (this.els.resetPoseBtn) {
+          this.els.resetPoseBtn.disabled = false;
         }
         if (exportIn3D && this.is3DMode) {
           this.renderer.render(this.sim);
@@ -2094,6 +2199,9 @@ class SnowCrystalApp {
   renderGallery() {
     const items = this.gallery.getAll();
     this.els.galleryCount.textContent = `${items.length} / 24`;
+    if (this.els.headerGalleryCount) {
+      this.els.headerGalleryCount.textContent = String(items.length);
+    }
     this.els.galleryGrid.innerHTML = '';
 
     const isEmpty = items.length === 0;

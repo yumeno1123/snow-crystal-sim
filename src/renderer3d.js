@@ -1,5 +1,5 @@
-import { BACKDROP_THEMES } from './presets.js?v=20261228-28';
-import { computeLightRig, MAX_LIGHT_ELEVATION } from './renderer.js?v=20261228-28';
+import { BACKDROP_THEMES } from './presets.js?v=20261228-29';
+import { computeLightRig, MAX_LIGHT_ELEVATION } from './renderer.js?v=20261228-29';
 
 export const DEFAULT_3D_POSE = Object.freeze({
   rotX: 0.42,

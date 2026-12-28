@@ -1973,3 +1973,42 @@ test('#40 3D立体プレビュー（2D/3D切替・クォータニオン回転・
   assert.match(renderer3dJs, /vec3 backP = hitP \+ lRefract \* travelDist;/);
   assert.doesNotMatch(renderer3dJs, /if\s*\(hitHalfH\s*<\s*0\.001\)/);
 });
+
+test('#41 UI/UX改善（スマホヒント折り返し・無効状態・タップ領域・豆知識外閉じ・空状態保存・角度戻し・鑑賞バー目印・ヘッダー早道）', () => {
+  const html = fs.readFileSync(path.join(ROOT_DIR, 'index.html'), 'utf8');
+  const css = fs.readFileSync(path.join(ROOT_DIR, 'style.css'), 'utf8');
+  const mainJs = fs.readFileSync(path.join(ROOT_DIR, 'src/main.js'), 'utf8');
+
+  // S1: スマホヒント文折り返し＆無効チップの見た目
+  assert.match(css, /\.light-chip:hover:not\(:disabled\)/);
+  assert.match(css, /\.light-chip:disabled\s*\{[^}]*opacity:/s);
+  assert.match(css, /body:not\(\.focus-mode\)\s+\.light-bar-hint\s*\{[^}]*white-space:\s*normal;/s);
+
+  // S2: 小ボタンのタップ領域拡大＆豆知識カードの外側タップ閉じ
+  assert.match(css, /\.crystal-name-badge\s*\{[^}]*min-height:\s*32px;/s);
+  assert.match(css, /\.stage-trivia-close\s*\{[^}]*width:\s*36px;\s*height:\s*36px;/s);
+  assert.match(css, /\.auto-drift-status\s*\{[^}]*min-height:\s*32px;/s);
+  assert.match(css, /\.stamp-grow-btn\s*\{[^}]*min-height:\s*42px;/s);
+  assert.match(
+    mainJs,
+    /document\.addEventListener\('pointerdown'[\s\S]*?isStageTriviaOpen[\s\S]*?closeStageTrivia\(\)/
+  );
+
+  // S3: ミニ図鑑0件の空状態から直接保存できるボタン
+  assert.match(html, /id="gallery-empty"[\s\S]*?id="btn-empty-save"/);
+  assert.match(mainJs, /this\.els\.emptySaveBtn\.addEventListener\('click',\s*\(\)\s*=>\s*this\.saveToGallery\(\)\)/);
+
+  // M1: 角度を動かしたときだけ出る「角度を戻す」ワンタップボタン
+  assert.match(html, /id="btn-reset-pose"[\s\S]*?hidden[\s\S]*?角度を戻す/);
+  assert.match(mainJs, /isPoseModified\(\)/);
+  assert.match(mainJs, /updateResetPoseButton\(\)/);
+
+  // M2: スマホ鑑賞バーの横スクロール目印＆ヘッダー右端のスタンプ／図鑑ジャンプチップ
+  assert.match(html, /id="light-bar-scroll"[\s\S]*?id="light-bar-actions"/);
+  assert.match(css, /\.light-bar-scroll\.is-scrollable-right::after/);
+  assert.match(mainJs, /updateLightScrollCue\(\)/);
+  assert.match(html, /class="header-nav"[\s\S]*?id="btn-jump-stamps"[\s\S]*?id="btn-jump-gallery"/);
+  assert.match(html, /id="gallery-section"/);
+  assert.match(mainJs, /this\.els\.headerStampCount\.textContent/);
+  assert.match(mainJs, /this\.els\.headerGalleryCount\.textContent/);
+});

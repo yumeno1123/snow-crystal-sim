@@ -4,7 +4,7 @@
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <title>Snow Crystal Atelier｜雪の結晶シミュレーター</title>
-    <link rel="stylesheet" href="./style.css?v=20261228-28" />
+    <link rel="stylesheet" href="./style.css?v=20261228-29" />
   </head>
   <body>
     <div class="app-shell">
@@ -13,6 +13,26 @@
           <h1 class="brand-title">Snow Crystal Atelier</h1>
           <p class="brand-sub">雪の結晶の成長と美しさを味わう観測室</p>
         </div>
+        <nav class="header-nav" aria-label="コレクションへ移動">
+          <button
+            id="btn-jump-stamps"
+            type="button"
+            class="header-chip"
+            title="観測スタンプ帳へ移動"
+          >
+            <span>スタンプ</span>
+            <span id="header-stamp-count" class="header-chip-count" data-complete="false">0/10</span>
+          </button>
+          <button
+            id="btn-jump-gallery"
+            type="button"
+            class="header-chip"
+            title="ミニ図鑑へ移動"
+          >
+            <span>図鑑</span>
+            <span id="header-gallery-count" class="header-chip-count">0</span>
+          </button>
+        </nav>
       </header>
 
       <main class="studio-layout">
@@ -94,44 +114,55 @@
             </div>
 
             <div class="light-bar" role="toolbar" aria-label="鑑賞オプション">
-              <div class="light-bar-actions">
-                <button
-                  id="btn-toggle-3d"
-                  type="button"
-                  class="light-chip"
-                  aria-pressed="false"
-                  title="3D立体表示に切り替えて360°回転鑑賞します"
-                >
-                  3D立体
-                </button>
-                <button
-                  id="btn-slideshow"
-                  type="button"
-                  class="light-chip"
-                  aria-pressed="false"
-                  title="雪の結晶を次々と自動で育てて鑑賞します"
-                >
-                  自動鑑賞
-                </button>
-                <button
-                  id="btn-auto-spin"
-                  type="button"
-                  class="light-chip"
-                  aria-pressed="false"
-                  title="光と結晶をゆっくり自動回転します"
-                >
-                  きらめき回転
-                </button>
-                <button
-                  id="btn-tilt-sensor"
-                  type="button"
-                  class="light-chip"
-                  aria-pressed="false"
-                  hidden
-                  title="スマホの傾きに合わせて光と結晶を動かします"
-                >
-                  傾き連動
-                </button>
+              <div id="light-bar-scroll" class="light-bar-scroll">
+                <div id="light-bar-actions" class="light-bar-actions">
+                  <button
+                    id="btn-toggle-3d"
+                    type="button"
+                    class="light-chip"
+                    aria-pressed="false"
+                    title="3D立体表示に切り替えて360°回転鑑賞します"
+                  >
+                    3D立体
+                  </button>
+                  <button
+                    id="btn-slideshow"
+                    type="button"
+                    class="light-chip"
+                    aria-pressed="false"
+                    title="雪の結晶を次々と自動で育てて鑑賞します"
+                  >
+                    自動鑑賞
+                  </button>
+                  <button
+                    id="btn-auto-spin"
+                    type="button"
+                    class="light-chip"
+                    aria-pressed="false"
+                    title="光と結晶をゆっくり自動回転します"
+                  >
+                    きらめき回転
+                  </button>
+                  <button
+                    id="btn-tilt-sensor"
+                    type="button"
+                    class="light-chip"
+                    aria-pressed="false"
+                    hidden
+                    title="スマホの傾きに合わせて光と結晶を動かします"
+                  >
+                    傾き連動
+                  </button>
+                  <button
+                    id="btn-reset-pose"
+                    type="button"
+                    class="light-chip light-chip-reset"
+                    hidden
+                    title="光や立体の角度を基準に戻します"
+                  >
+                    角度を戻す
+                  </button>
+                </div>
               </div>
               <span id="light-bar-hint" class="light-bar-hint">なぞって光・回転 · ダブルタップで0°に戻す</span>
             </div>
@@ -347,7 +378,7 @@
       </section>
 
       <!-- ミニ図鑑セクション -->
-      <section class="gallery-section" aria-label="保存した雪の結晶ミニ図鑑">
+      <section id="gallery-section" class="gallery-section" aria-label="保存した雪の結晶ミニ図鑑">
         <div class="section-head">
           <div>
             <h2 class="section-title">ミニ図鑑</h2>
@@ -361,6 +392,9 @@
           <p class="empty-desc">
             気に入った瞬間に「図鑑に保存」を押すと、ここにコレクションが並びます。
           </p>
+          <button id="btn-empty-save" type="button" class="btn btn-secondary gallery-empty-btn">
+            いまの結晶を図鑑に保存
+          </button>
         </div>
 
         <div id="gallery-grid" class="gallery-grid" hidden></div>
@@ -403,6 +437,6 @@
       <button id="toast-undo" type="button" class="toast-undo" hidden>元に戻す</button>
     </div>
 
-    <script type="module" src="./src/main.js?v=20261228-28"></script>
+    <script type="module" src="./src/main.js?v=20261228-29"></script>
   </body>
 </html>

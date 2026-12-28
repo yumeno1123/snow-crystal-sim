@@ -70,6 +70,8 @@ input {
 .app-header {
   display: flex;
   align-items: center;
+  justify-content: space-between;
+  gap: 10px 16px;
   padding-bottom: 12px;
   border-bottom: 1px solid var(--border-subtle);
   margin-bottom: 18px;
@@ -80,7 +82,47 @@ input {
   align-items: baseline;
   gap: 10px;
   min-width: 0;
-  width: 100%;
+  flex: 1 1 auto;
+}
+
+.header-nav {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  flex-shrink: 0;
+}
+
+.header-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  min-height: 34px;
+  padding: 4px 10px;
+  border-radius: 999px;
+  border: 1px solid var(--border-subtle);
+  background: var(--bg-surface);
+  color: var(--text-secondary);
+  font-size: 0.78rem;
+  font-weight: 500;
+  cursor: pointer;
+  white-space: nowrap;
+  transition: background-color 0.16s ease, border-color 0.16s ease, color 0.16s ease;
+}
+
+.header-chip:hover {
+  background: var(--bg-surface-hover);
+  border-color: var(--border-strong);
+  color: var(--text-primary);
+}
+
+.header-chip-count {
+  color: var(--accent);
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+
+.header-chip-count[data-complete='true'] {
+  color: var(--status-complete);
 }
 
 .brand-title {
@@ -200,19 +242,20 @@ input {
   display: inline-flex;
   align-items: center;
   gap: 4px;
-  padding: 2px 9px;
+  min-height: 32px;
+  padding: 4px 11px;
   border-radius: 999px;
   border: 1px solid var(--border-subtle);
   background: var(--bg-surface);
   color: var(--text-secondary);
   font-family: inherit;
-  font-size: 0.76rem;
+  font-size: 0.78rem;
   font-weight: 500;
-  line-height: 1.4;
+  line-height: 1.3;
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
-  max-width: 152px;
+  max-width: 156px;
   cursor: pointer;
   transition: border-color 0.16s ease, background-color 0.16s ease, color 0.16s ease;
 }
@@ -273,13 +316,13 @@ input {
 }
 
 .stage-trivia-close {
-  width: 28px;
-  height: 28px;
+  width: 36px;
+  height: 36px;
   border: 1px solid var(--border-subtle);
   border-radius: 999px;
   background: transparent;
   color: var(--text-secondary);
-  font-size: 1rem;
+  font-size: 1.15rem;
   line-height: 1;
   cursor: pointer;
   display: inline-flex;
@@ -435,6 +478,12 @@ body.focus-mode #crystal-canvas {
   flex-wrap: wrap;
 }
 
+.light-bar-scroll {
+  position: relative;
+  min-width: 0;
+  max-width: 100%;
+}
+
 .light-bar-actions {
   display: inline-flex;
   align-items: center;
@@ -453,12 +502,17 @@ body.focus-mode #crystal-canvas {
   font-weight: 500;
   cursor: pointer;
   white-space: nowrap;
-  transition: background-color 0.16s ease, border-color 0.16s ease, color 0.16s ease;
+  transition: background-color 0.16s ease, border-color 0.16s ease, color 0.16s ease, opacity 0.16s ease;
 }
 
-.light-chip:hover {
+.light-chip:hover:not(:disabled) {
   background: var(--bg-surface-hover);
   color: var(--text-primary);
+}
+
+.light-chip:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
 }
 
 .light-chip.is-active {
@@ -466,6 +520,18 @@ body.focus-mode #crystal-canvas {
   background: var(--accent-soft);
   color: var(--accent);
   font-weight: 600;
+}
+
+.light-chip-reset {
+  border-color: rgba(230, 198, 124, 0.42);
+  background: rgba(230, 198, 124, 0.12);
+  color: var(--status-paused);
+}
+
+.light-chip-reset:hover:not(:disabled) {
+  background: rgba(230, 198, 124, 0.22);
+  border-color: rgba(230, 198, 124, 0.72);
+  color: #f4dca0;
 }
 
 .light-bar-hint {
@@ -836,12 +902,13 @@ body.focus-mode #crystal-canvas {
 }
 
 .auto-drift-status {
-  padding: 3px 9px;
+  min-height: 32px;
+  padding: 4px 11px;
   border-radius: 999px;
   border: 1px solid rgba(230, 198, 124, 0.45);
   background: rgba(230, 198, 124, 0.14);
   color: var(--status-paused);
-  font-size: 0.74rem;
+  font-size: 0.76rem;
   font-weight: 500;
   cursor: pointer;
   transition: background-color 0.15s ease, border-color 0.15s ease;
@@ -1334,9 +1401,9 @@ body.focus-mode #crystal-canvas {
 }
 
 .stamp-grow-btn {
-  min-height: 36px;
-  padding: 0 14px;
-  font-size: 0.82rem;
+  min-height: 42px;
+  padding: 0 16px;
+  font-size: 0.84rem;
   white-space: nowrap;
 }
 
@@ -1372,6 +1439,10 @@ body.focus-mode #crystal-canvas {
   margin: 6px 0 0;
   font-size: 0.84rem;
   color: var(--text-secondary);
+}
+
+.gallery-empty-btn {
+  margin-top: 14px;
 }
 
 .gallery-grid {
@@ -1539,6 +1610,24 @@ body.focus-mode .light-bar-actions::-webkit-scrollbar {
   display: none;
 }
 
+body.focus-mode .light-bar-scroll.is-scrollable-right::after {
+  content: '›';
+  position: absolute;
+  top: 0;
+  right: 0;
+  bottom: 0;
+  width: 28px;
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  padding-right: 4px;
+  font-size: 0.95rem;
+  color: var(--text-secondary);
+  background: linear-gradient(90deg, rgba(11, 18, 30, 0), rgba(11, 18, 30, 0.94) 68%);
+  border-radius: 0 999px 999px 0;
+  pointer-events: none;
+}
+
 body.focus-mode .light-bar-hint {
   display: none;
 }
@@ -1631,6 +1720,16 @@ body.focus-mode .toast {
     gap: 8px;
   }
 
+  .header-nav {
+    gap: 5px;
+  }
+
+  .header-chip {
+    min-height: 32px;
+    padding: 4px 8px;
+    font-size: 0.72rem;
+  }
+
   .theme-btn {
     font-size: 0.82rem;
   }
@@ -1677,11 +1776,16 @@ body.focus-mode .toast {
     gap: 4px 8px;
   }
 
+  body:not(.focus-mode) .light-bar-scroll {
+    width: 100%;
+  }
+
   .light-bar-actions {
     flex-wrap: nowrap;
     overflow-x: auto;
     max-width: 100%;
     gap: 5px;
+    padding-right: 16px;
     scrollbar-width: none;
   }
 
@@ -1698,6 +1802,8 @@ body.focus-mode .toast {
 
   body:not(.focus-mode) .light-bar-hint {
     font-size: 0.72rem;
+    white-space: normal;
+    line-height: 1.35;
   }
 
   body:not(.focus-mode) .diagram-section {
@@ -1730,12 +1836,13 @@ body.focus-mode .toast {
     gap: 5px;
   }
 
+  body:not(.focus-mode) .light-bar-scroll.is-scrollable-right::after,
   body:not(.focus-mode) .auto-drift-scroll.is-scrollable-right::after {
     content: '›';
     position: absolute;
     top: 0;
     right: 0;
-    bottom: 2px;
+    bottom: 0;
     width: 34px;
     display: flex;
     align-items: center;
@@ -1873,6 +1980,12 @@ body.focus-mode .toast {
 
   .stamp-grow-btn {
     width: 100%;
+  }
+}
+
+@media (max-width: 640px) {
+  .brand-sub {
+    display: none;
   }
 }
 
