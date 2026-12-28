@@ -2889,3 +2889,130 @@ test('#45 古いiPad向けパフォーマンス改善（2D/3D自動品質段階�
   assert.match(mainJs, /btn\.dataset\.playIconKey === iconKey && btn\.dataset\.playLabel === label/);
   assert.match(css, /body\.perf-lite\s+\.canvas-expand-btn,\s*\nbody\.perf-lite\s+\.canvas-3d-btn\s*\{[^}]*backdrop-filter:\s*none;/s);
 });
+
+test('#48 連続おまかせ中の画面スリープ防止（Wake Lock取得・解放・裏タブ復帰再取得・非同期競合・非対応安全フォールバック）が機能する', async () => {
+  const { ScreenWakeLockController } = await import('../src/wake-lock.js');
+
+  function makeFakeSentinel() {
+    const listeners = new Map();
+    const sentinel = {
+      released: false,
+      releaseCalls: 0,
+      addEventListener(type, fn) {
+        listeners.set(type, fn);
+      },
+      removeEventListener(type, fn) {
+        if (listeners.get(type) === fn) listeners.delete(type);
+      },
+      async release() {
+        this.releaseCalls += 1;
+        this.released = true;
+      },
+      fireBrowserRelease() {
+        this.released = true;
+        const fn = listeners.get('release');
+        if (fn) {
+          listeners.delete('release');
+          fn();
+        }
+      },
+    };
+    return sentinel;
+  }
+
+  // 1. 通常の取得・重複抑止・解放・裏タブ退避と表タブ復帰での再取得
+  let hidden = false;
+  let requestCount = 0;
+  let lastSentinel = null;
+  const ctrl = new ScreenWakeLockController({
+    isDocumentHidden: () => hidden,
+    wakeLockProvider: () => ({
+      async request(type) {
+        assert.equal(type, 'screen');
+        requestCount += 1;
+        lastSentinel = makeFakeSentinel();
+        return lastSentinel;
+      },
+    }),
+  });
+
+  assert.equal(ctrl.isSupported(), true);
+  assert.equal(await ctrl.setActive(true), true);
+  assert.equal(ctrl.isActive(), true);
+  assert.equal(requestCount, 1);
+
+  // 二重ONでも不要な再リクエストをしないこと
+  assert.equal(await ctrl.setActive(true), true);
+  assert.equal(requestCount, 1);
+
+  // 裏タブ移行で解放され、表タブ復帰で自動再取得されること
+  const firstSentinel = lastSentinel;
+  hidden = true;
+  await ctrl.handleVisibilityChange(true);
+  assert.equal(ctrl.isActive(), false);
+  assert.equal(firstSentinel.releaseCalls, 1);
+
+  hidden = false;
+  await ctrl.handleVisibilityChange(false);
+  assert.equal(ctrl.isActive(), true);
+  assert.equal(requestCount, 2);
+
+  // ブラウザ側から自然解放されても、表タブ復帰時に再取得できること
+  lastSentinel.fireBrowserRelease();
+  assert.equal(ctrl.isActive(), false);
+  await ctrl.handleVisibilityChange(false);
+  assert.equal(ctrl.isActive(), true);
+  assert.equal(requestCount, 3);
+
+  // OFFで解放され、表タブ復帰しても再取得しないこと
+  await ctrl.setActive(false);
+  assert.equal(ctrl.isActive(), false);
+  await ctrl.handleVisibilityChange(false);
+  assert.equal(ctrl.isActive(), false);
+  assert.equal(requestCount, 3);
+
+  // 2. 非同期競合：取得完了前にOFFされたら取得直後のsentinelを即解放してリークしないこと
+  let resolvePending = null;
+  const leakedCandidate = makeFakeSentinel();
+  const raceCtrl = new ScreenWakeLockController({
+    isDocumentHidden: () => false,
+    wakeLockProvider: () => ({
+      request() {
+        return new Promise((resolve) => {
+          resolvePending = () => resolve(leakedCandidate);
+        });
+      },
+    }),
+  });
+  const pendingReq = raceCtrl.setActive(true);
+  await raceCtrl.setActive(false);
+  resolvePending();
+  assert.equal(await pendingReq, false);
+  assert.equal(raceCtrl.isActive(), false);
+  assert.equal(leakedCandidate.releaseCalls, 1, '競合キャンセルされたsentinelが即解放されること');
+
+  // 3. 非対応環境・拒否エラーでも例外を出さず安全にfalseを返すこと
+  const unsupported = new ScreenWakeLockController({ wakeLockProvider: () => null });
+  assert.equal(unsupported.isSupported(), false);
+  assert.equal(await unsupported.setActive(true), false);
+
+  const rejected = new ScreenWakeLockController({
+    isDocumentHidden: () => false,
+    wakeLockProvider: () => ({
+      async request() {
+        throw new Error('NotAllowedError');
+      },
+    }),
+  });
+  assert.equal(await rejected.setActive(true), false);
+  assert.equal(rejected.isActive(), false);
+
+  // 4. main.js への接続契約
+  const mainJs = fs.readFileSync(path.join(ROOT_DIR, 'src/main.js'), 'utf8');
+  assert.match(mainJs, /new ScreenWakeLockController\(\)/);
+  assert.match(mainJs, /this\.wakeLock\.setActive\(true\)/);
+  assert.match(mainJs, /this\.wakeLock\.setActive\(false\)/);
+  assert.match(mainJs, /this\.wakeLock\.handleVisibilityChange\(true\)/);
+  assert.match(mainJs, /this\.wakeLock\.handleVisibilityChange\(false\)/);
+  assert.match(mainJs, /pagehide[\s\S]*?this\.wakeLock\.release\(\)/);
+});

@@ -10,32 +10,33 @@ import {
   describeHumidity,
   createRandomSeed,
   createRandomCondition,
-} from './presets.js?v=20261228-38';
-import { SnowCrystalSimulation } from './simulation.js?v=20261228-38';
-import { SnowCrystalRenderer, MAX_LIGHT_ELEVATION } from './renderer.js?v=20261228-38';
+} from './presets.js?v=20261228-39';
+import { SnowCrystalSimulation } from './simulation.js?v=20261228-39';
+import { SnowCrystalRenderer, MAX_LIGHT_ELEVATION } from './renderer.js?v=20261228-39';
 import {
   SnowCrystalRenderer3D,
   DEFAULT_3D_POSE,
   quatFromEuler,
   isWebGLSupported,
   compute3DQualityConfig,
-} from './renderer3d.js?v=20261228-38';
-import { CrystalGallery, STORAGE_KEY } from './gallery.js?v=20261228-38';
-import { ConditionDiagram } from './diagram.js?v=20261228-38';
+} from './renderer3d.js?v=20261228-39';
+import { CrystalGallery, STORAGE_KEY } from './gallery.js?v=20261228-39';
+import { ConditionDiagram } from './diagram.js?v=20261228-39';
 import {
   STAMP_STORAGE_KEY,
   getStampById,
   classifyPresetByCondition,
   classifyCrystalStamp,
   StampBook,
-} from './stamps.js?v=20261228-38';
+} from './stamps.js?v=20261228-39';
 import {
   renderStageTriviaView,
   renderStampBookView,
   renderStampDetailView,
   renderGalleryView,
-} from './collection-ui.js?v=20261228-38';
-import { IceSoundEngine, SOUND_STORAGE_KEY } from './sound.js?v=20261228-38';
+} from './collection-ui.js?v=20261228-39';
+import { IceSoundEngine, SOUND_STORAGE_KEY } from './sound.js?v=20261228-39';
+import { ScreenWakeLockController } from './wake-lock.js?v=20261228-39';
 
 const DEFAULT_3D_QUAT = quatFromEuler(
   DEFAULT_3D_POSE.rotX,
@@ -238,6 +239,7 @@ class SnowCrystalApp {
     this.gallery = new CrystalGallery();
     this.stampBook = new StampBook();
     this.sound = new IceSoundEngine();
+    this.wakeLock = new ScreenWakeLockController();
 
     this.isPlaying = true;
     this.speedKey = 'normal';
@@ -648,6 +650,7 @@ class SnowCrystalApp {
     document.addEventListener('visibilitychange', () => {
       if (document.hidden) {
         this.sound.handleVisibilityChange(true);
+        void this.wakeLock.handleVisibilityChange(true);
         this.cancelCanvasDrag();
         this.clearSlideshowTimers();
         this.clearTiltTimeout();
@@ -656,6 +659,7 @@ class SnowCrystalApp {
         this.lastSpinTime = null;
       } else {
         this.sound.handleVisibilityChange(false);
+        void this.wakeLock.handleVisibilityChange(false);
         this.lastSpinTime = null;
         if (this.isTiltEnabled && !this.tiltReceived) {
           this.scheduleTiltTimeout();
@@ -665,6 +669,10 @@ class SnowCrystalApp {
         }
         this.scheduleSlideshowAdvance(SLIDESHOW_CONFIG.resumeDwellMs);
       }
+    });
+
+    window.addEventListener('pagehide', () => {
+      void this.wakeLock.release();
     });
 
     window.addEventListener('keydown', (e) => this.handleGlobalKeydown(e));
@@ -1518,6 +1526,7 @@ class SnowCrystalApp {
     if (!this.isSlideshowActive) return false;
     this.isSlideshowActive = false;
     this.clearSlideshowTimers();
+    void this.wakeLock.setActive(false);
     this.updateLightControlsUI();
     this.updateStatusUI();
     if (notify) {
@@ -1534,6 +1543,7 @@ class SnowCrystalApp {
     }
 
     this.isSlideshowActive = true;
+    void this.wakeLock.setActive(true);
     this.updateLightControlsUI();
     this.showToast('連続おまかせをオンにしました（エンドレスで結晶を巡ります）');
 
