@@ -134,23 +134,22 @@ export class IceSoundEngine {
     }
   }
 
-  setVolume(rawVolume) {
-    const next = sanitizeSoundVolume(rawVolume);
+  applyVolume(next) {
     this.volume = next;
-    this.saveVolume(next);
     if (this.isEnabled && !this.isSuspendedByHidden && this.ctx && this.masterGain) {
       this.rampParam(this.masterGain.gain, volumeToMasterGain(this.volume), 0.08);
     }
     return next;
   }
 
+  setVolume(rawVolume) {
+    const next = sanitizeSoundVolume(rawVolume);
+    this.saveVolume(next);
+    return this.applyVolume(next);
+  }
+
   syncVolumeFromStorage() {
-    const next = this.loadVolume();
-    this.volume = next;
-    if (this.isEnabled && !this.isSuspendedByHidden && this.ctx && this.masterGain) {
-      this.rampParam(this.masterGain.gain, volumeToMasterGain(this.volume), 0.08);
-    }
-    return next;
+    return this.applyVolume(this.loadVolume());
   }
 
   resetGrowthChimeCooldown(delayMs = 900) {
@@ -196,13 +195,17 @@ export class IceSoundEngine {
     }
   }
 
+  resetAudioGraph() {
+    this.ctx = null;
+    this.masterGain = null;
+    this.ambientGain = null;
+    this.ambientReady = false;
+  }
+
   ensureAudioGraph() {
     if (this.ctx && this.ctx.state !== 'closed') return true;
     if (this.ctx && this.ctx.state === 'closed') {
-      this.ctx = null;
-      this.masterGain = null;
-      this.ambientGain = null;
-      this.ambientReady = false;
+      this.resetAudioGraph();
     }
     if (!this.isSupported()) return false;
     try {
@@ -223,9 +226,7 @@ export class IceSoundEngine {
       this.buildWinterAmbient(ctx, ambientGain);
       return true;
     } catch {
-      this.ctx = null;
-      this.masterGain = null;
-      this.ambientGain = null;
+      this.resetAudioGraph();
       return false;
     }
   }
@@ -249,22 +250,21 @@ export class IceSoundEngine {
         let seed = 13579;
         let b0 = 0;
         let b1 = 0;
-        for (let i = 0; i < length; i++) {
+        const nextNoiseSample = () => {
           seed = (seed * 1664525 + 1013904223) >>> 0;
           const white = (seed / 0xffffffff) * 2 - 1;
           b0 = 0.992 * b0 + white * 0.06;
           b1 = 0.96 * b1 + b0 * 0.14;
-          data[i] = b1;
+          return b1;
+        };
+        for (let i = 0; i < length; i++) {
+          data[i] = nextNoiseSample();
         }
         // ループ継ぎ目のプチ音・二重再生を防ぐため、fadeLen分の続きを生成して先頭へ滑らかに重ねる
         const fadeLen = Math.min(2048, Math.floor(length / 8));
         for (let i = 0; i < fadeLen; i++) {
-          seed = (seed * 1664525 + 1013904223) >>> 0;
-          const white = (seed / 0xffffffff) * 2 - 1;
-          b0 = 0.992 * b0 + white * 0.06;
-          b1 = 0.96 * b1 + b0 * 0.14;
           const w = i / fadeLen;
-          data[i] = data[i] * w + b1 * (1 - w);
+          data[i] = data[i] * w + nextNoiseSample() * (1 - w);
         }
 
         const noiseSource = ctx.createBufferSource();
