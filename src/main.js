@@ -5,11 +5,11 @@ import {
   describeHumidity,
   createRandomSeed,
   createRandomCondition,
-} from './presets.js?v=20261228-8';
-import { SnowCrystalSimulation } from './simulation.js?v=20261228-8';
-import { SnowCrystalRenderer } from './renderer.js?v=20261228-8';
-import { CrystalGallery, STORAGE_KEY, isSafeThumbnailUrl } from './gallery.js?v=20261228-8';
-import { ConditionDiagram } from './diagram.js?v=20261228-8';
+} from './presets.js?v=20261228-12';
+import { SnowCrystalSimulation } from './simulation.js?v=20261228-12';
+import { SnowCrystalRenderer } from './renderer.js?v=20261228-12';
+import { CrystalGallery, STORAGE_KEY, isSafeThumbnailUrl } from './gallery.js?v=20261228-12';
+import { ConditionDiagram } from './diagram.js?v=20261228-12';
 
 const SPEED_STEPS = {
   slow: 4,
@@ -65,6 +65,8 @@ class SnowCrystalApp {
     this.els = {
       statusDot: document.getElementById('status-dot'),
       statusText: document.getElementById('status-text'),
+      growthMeter: document.getElementById('growth-meter'),
+      growthMeterFill: document.getElementById('growth-meter-fill'),
       conditionReadout: document.getElementById('condition-readout'),
       playToggleBtn: document.getElementById('btn-play-toggle'),
       resetBtn: document.getElementById('btn-reset'),
@@ -420,7 +422,8 @@ class SnowCrystalApp {
   }
 
   updateStatusUI() {
-    const pct = Math.round(this.sim.getProgress() * 100);
+    const progress = this.sim.getProgress();
+    const pct = Math.round(progress * 100);
     let stateLabel = '成長中';
     let dotState = 'growing';
     let playLabel = '一時停止';
@@ -437,6 +440,12 @@ class SnowCrystalApp {
 
     this.els.statusDot.dataset.state = dotState;
     this.els.statusText.textContent = `${stateLabel} · ${pct}%`;
+    if (this.els.growthMeter && this.els.growthMeterFill) {
+      this.els.growthMeter.dataset.state = dotState;
+      this.els.growthMeter.setAttribute('aria-valuenow', String(pct));
+      this.els.growthMeterFill.style.transition = progress === 0 ? 'none' : '';
+      this.els.growthMeterFill.style.transform = `scaleX(${progress.toFixed(4)})`;
+    }
     this.els.conditionReadout.textContent = `${this.sim.temperature.toFixed(1)}℃ / 水蒸気 ${this.sim.humidity}%`;
 
     this.els.playToggleBtn.textContent = playLabel;

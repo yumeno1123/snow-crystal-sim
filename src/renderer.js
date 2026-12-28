@@ -1,4 +1,4 @@
-import { BACKDROP_THEMES } from './presets.js?v=20261228-8';
+import { BACKDROP_THEMES } from './presets.js?v=20261228-12';
 
 const TWO_INV_SQRT3 = 2 / Math.sqrt(3);
 const HIST_BINS = 64;
@@ -132,9 +132,12 @@ function shadeOpticalIcePass(data, hImg, mImg, size, bounds, theme, sampleStep =
   const baseR = iceBase[0];
   const baseG = iceBase[1];
   const baseB = iceBase[2];
-  const spanR = iceMid[0] - baseR;
-  const spanG = iceMid[1] - baseG;
-  const spanB = iceMid[2] - baseB;
+  const midR = iceMid[0];
+  const midG = iceMid[1];
+  const midB = iceMid[2];
+  const spanR = midR - baseR;
+  const spanG = midG - baseG;
+  const spanB = midB - baseB;
   const brR = iceBright[0];
   const brG = iceBright[1];
   const brB = iceBright[2];
@@ -175,10 +178,23 @@ function shadeOpticalIcePass(data, hImg, mImg, size, bounds, theme, sampleStep =
       const ridge = clamp(lap * 9.0, 0, 0.85);
       const groove = clamp(-lap * 9.0, 0, 0.9);
 
-      // 外周輪郭のエッジ勾配（暗視野写真特有の鋭いエッジ発光）
+      // 外周輪郭の向き（外向き法線）から、光の当たる縁だけ自然に光らせる
       const mgx = mImg[pIdx + sampleStep] - mImg[pIdx - sampleStep];
       const mgy = mImg[pIdx + rowStep] - mImg[pIdx - rowStep];
-      const outerRim = clamp(Math.hypot(mgx, mgy) * 1.15, 0, 1);
+      let outerRim = 0;
+      let litRim = 0;
+      if (mgx !== 0 || mgy !== 0) {
+        const mLen = Math.hypot(mgx, mgy);
+        outerRim = clamp(mLen * 1.15, 0, 1);
+        if (mLen > 0.001) {
+          const invLen = -1 / mLen;
+          const ex = mgx * invLen;
+          const ey = mgy * invLen;
+          const rimDot1 = Math.max(0, ex * L1X + ey * L1Y);
+          const rimDot2 = Math.max(0, ex * L2X + ey * L2Y);
+          litRim = outerRim * clamp(rimDot1 * 0.92 + rimDot2 * 0.32, 0, 1);
+        }
+      }
 
       const nx = -gx * 5.0;
       const ny = -gy * 5.0;
@@ -204,25 +220,47 @@ function shadeOpticalIcePass(data, hImg, mImg, size, bounds, theme, sampleStep =
       const s2_16 = s2_4 * s2_4 * s2_4 * s2_4;
       const spec2 = s2_16 * s2_4; // nh2^20
 
-      // フレネル内部反射: 平らな面は背景が透けるガラス質感、斜面と縁はダイヤモンドのように輝く
+      // 境界の段差で一律に白くならないよう、外周付近のフレネルと稜線は光の向きで強弱をつける
       const omz = 1 - nnz;
-      const fresnel = clamp(Math.sqrt(omz * Math.sqrt(omz)) * 1.55, 0, 1);
+      const rawFresnel = clamp(omz * Math.sqrt(omz) * 1.85, 0, 1);
+      const dirFactor = clamp(0.16 + diff1 * 0.95 + diff2 * 0.38, 0.16, 1.0);
+      const edgeScale = 1 - outerRim * (1 - dirFactor);
+      const fresnel = rawFresnel * edgeScale;
+      const ridgeDir = ridge * edgeScale;
       const thickness = clamp((hC - 0.22) / 0.96, 0, 1);
 
       const glassOpacity = clamp(
-        glassBaseOpacity + thickness * 0.34 + fresnel * 0.55 + outerRim * 0.46 + ridge * 0.25,
+        glassBaseOpacity +
+          thickness * thickness * 0.13 +
+          fresnel * 0.36 +
+          outerRim * 0.05 +
+          litRim * 0.22 +
+          ridgeDir * 0.22 +
+          spec1 * 0.52 +
+          spec2 * 0.26,
         0,
-        0.95
+        0.86
       );
 
-      let r = baseR + thickness * spanR + diff1 * 50 + diff2 * 24 - groove * grR;
-      let g = baseG + thickness * spanG + diff1 * 54 + diff2 * 28 - groove * grG;
-      let b = baseB + thickness * spanB + diff1 * 42 + diff2 * 30 - groove * grB;
+      const midMix = thickness * 0.62;
+      let r = baseR + midMix * spanR + diff1 * 28 + diff2 * 14 - groove * grR;
+      let g = baseG + midMix * spanG + diff1 * 32 + diff2 * 17 - groove * grG;
+      let b = baseB + midMix * spanB + diff1 * 24 + diff2 * 19 - groove * grB;
+
+      // 縁と斜面はまず淡い氷色（iceMid）へ寄せ、白ハイライト（iceBright）は強い光・鏡面反射に絞る
+      const iceGlow = clamp(fresnel * 0.42 + litRim * 0.45 + outerRim * 0.10, 0, 0.85);
+      r += (midR - r) * iceGlow;
+      g += (midG - g) * iceGlow;
+      b += (midB - b) * iceGlow;
 
       const shine = clamp(
-        fresnel * 0.60 + outerRim * 0.56 + ridge * 0.45 + spec1 * 0.95 + spec2 * 0.45,
+        fresnel * dirFactor * 0.28 +
+          litRim * litRim * 0.38 +
+          ridgeDir * 0.46 +
+          spec1 * 1.0 +
+          spec2 * 0.48,
         0,
-        1.0
+        0.92
       );
       r += (brR - r) * shine;
       g += (brG - g) * shine;
@@ -230,12 +268,12 @@ function shadeOpticalIcePass(data, hImg, mImg, size, bounds, theme, sampleStep =
 
       // ごく繊細な光学分散（暗視野斜光の微かな青・暖ハイライト差）
       r = clamp(r + spec2 * 14 - spec1 * 4, 0, 255);
-      g = clamp(g + spec1 * 3, 0, 255);
-      b = clamp(b + spec1 * 12, 0, 255);
+      g = clamp(g + spec1 * 4, 0, 255);
+      b = clamp(b + spec1 * 16, 0, 255);
 
       const ptr = pIdx * 4;
       const op = alpha * glassOpacity;
-      const invOp = 1 - op;
+      const invOp = (1 - op) * (1 - groove * 0.24);
       data[ptr] = Math.round(data[ptr] * invOp + r * op);
       data[ptr + 1] = Math.round(data[ptr + 1] * invOp + g * op);
       data[ptr + 2] = Math.round(data[ptr + 2] * invOp + b * op);

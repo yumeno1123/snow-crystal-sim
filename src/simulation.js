@@ -9,6 +9,7 @@ const DEFAULT_SEED = 14576;
 const EARLY_CHANGE_STEP_LIMIT = 10;
 const STOP_MARGIN = 7;
 const MAX_STEPS = 4200;
+const MAX_INCOMPLETE_PROGRESS = 0.994;
 const HEX_DIRS = [
   [1, 0],
   [0, 1],
@@ -551,8 +552,8 @@ export class SnowCrystalSimulation {
   getProgress() {
     if (this.isComplete) return 1;
     const target = Math.max(1, this.radius - STOP_MARGIN);
-    const radiusProg = clamp(this.maxFrozenRadius / target, 0, 1);
-    const stepProg = clamp(this.stepCount / MAX_STEPS, 0, 0.98);
-    return Math.max(radiusProg, stepProg * 0.92);
+    const radiusProg = clamp(this.maxFrozenRadius / target, 0, MAX_INCOMPLETE_PROGRESS);
+    const stepProg = clamp(this.stepCount / MAX_STEPS, 0, MAX_INCOMPLETE_PROGRESS);
+    return Math.max(radiusProg, stepProg);
   }
 }

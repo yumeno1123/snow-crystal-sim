@@ -66,7 +66,7 @@ export const BACKDROP_THEMES = [
     iceMid: [164, 208, 250],
     iceBright: [250, 253, 255],
     grooveShadow: [38, 30, 12],
-    glassBaseOpacity: 0.22,
+    glassBaseOpacity: 0.06,
     vaporTint: [85, 150, 224],
   },
   {
@@ -79,7 +79,7 @@ export const BACKDROP_THEMES = [
     iceMid: [182, 218, 252],
     iceBright: [253, 254, 255],
     grooveShadow: [42, 34, 16],
-    glassBaseOpacity: 0.20,
+    glassBaseOpacity: 0.05,
     vaporTint: [98, 162, 228],
   },
   {
@@ -92,7 +92,7 @@ export const BACKDROP_THEMES = [
     iceMid: [186, 224, 254],
     iceBright: [255, 255, 255],
     grooveShadow: [46, 36, 16],
-    glassBaseOpacity: 0.28,
+    glassBaseOpacity: 0.09,
     vaporTint: [142, 194, 242],
   },
 ];

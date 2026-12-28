@@ -871,3 +871,39 @@ test('#25 main.jsにPNG書き出し競合防止・長押し抑止・保留解除
   assert.match(mainJs, /this\.sim\.conditionHistory\.length !== prevHistLen/);
   assert.match(mainJs, /isSafeThumbnailUrl\(item\.thumbnail\)/);
 });
+
+test('#26 プレビュー直上の成長率メーターがアクセシビリティ属性・状態連動・即時リセットを備えている', () => {
+  const html = fs.readFileSync(path.join(ROOT_DIR, 'index.html'), 'utf8');
+  const css = fs.readFileSync(path.join(ROOT_DIR, 'style.css'), 'utf8');
+  const mainJs = fs.readFileSync(path.join(ROOT_DIR, 'src/main.js'), 'utf8');
+
+  assert.match(html, /id="growth-meter"[\s\S]*?role="progressbar"[\s\S]*?aria-valuenow="0"/);
+  assert.match(html, /id="growth-meter-fill"/);
+  assert.match(css, /\.growth-meter\[data-state='complete'\]\s+\.growth-meter-fill/);
+  assert.match(css, /\.growth-meter\[data-state='paused'\]\s+\.growth-meter-fill/);
+  assert.match(mainJs, /this\.els\.growthMeter\.setAttribute\('aria-valuenow',\s*String\(pct\)\)/);
+  assert.match(mainJs, /this\.els\.growthMeterFill\.style\.transform\s*=\s*`scaleX\(\$\{progress\.toFixed\(4\)\}\)`/);
+});
+
+test('#27 時間上限で完了する六角板でも成長率が90%から100%へ急飛躍せず99%まで滑らかに進む', () => {
+  const plate = PRESETS.find((p) => p.id === 'plate');
+  const sim = new SnowCrystalSimulation();
+  sim.reset({ temperature: plate.temperature, humidity: plate.humidity, seed: plate.seed });
+
+  let prev = 0;
+  let lastBeforeDone = 0;
+  let maxJump = 0;
+  while (!sim.isComplete) {
+    lastBeforeDone = sim.getProgress();
+    assert.ok(lastBeforeDone >= prev, '成長率が逆戻りしないこと');
+    assert.ok(Math.round(lastBeforeDone * 100) < 100, '完了前に100%表示にならないこと');
+    maxJump = Math.max(maxJump, lastBeforeDone - prev);
+    prev = lastBeforeDone;
+    sim.step(12);
+  }
+
+  assert.equal(sim.getProgress(), 1);
+  assert.ok(lastBeforeDone >= 0.99, `完了直前が99%以上であること (実測: ${lastBeforeDone})`);
+  assert.ok(1 - lastBeforeDone <= 0.015, `完了時の飛躍が1.5%以内であること (実測: ${1 - lastBeforeDone})`);
+  assert.ok(maxJump < 0.03, `1フレームごとの伸びが急飛躍しないこと (最大: ${maxJump})`);
+});

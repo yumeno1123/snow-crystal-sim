@@ -173,12 +173,56 @@ input {
   width: 100%;
 }
 
+.stage-head {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  width: 100%;
+}
+
 .stage-meta {
   display: flex;
   align-items: center;
   justify-content: space-between;
   gap: 12px;
   font-size: 0.86rem;
+}
+
+.growth-meter {
+  position: relative;
+  width: 100%;
+  height: 6px;
+  border-radius: 999px;
+  background: rgba(210, 230, 250, 0.1);
+  box-shadow: inset 0 0 0 1px rgba(210, 230, 250, 0.08);
+  overflow: hidden;
+}
+
+.growth-meter-fill {
+  width: 100%;
+  height: 100%;
+  border-radius: inherit;
+  transform-origin: left center;
+  transform: scaleX(0);
+  background: linear-gradient(90deg, rgba(104, 178, 232, 0.88), var(--status-growing));
+  box-shadow: 0 0 10px rgba(143, 211, 244, 0.4);
+  transition: transform 0.1s ease-out;
+}
+
+.growth-meter[data-state='complete'] .growth-meter-fill {
+  background: linear-gradient(90deg, rgba(106, 206, 162, 0.88), var(--status-complete));
+  box-shadow: 0 0 10px rgba(142, 224, 181, 0.36);
+}
+
+.growth-meter[data-state='paused'] .growth-meter-fill {
+  background: linear-gradient(90deg, rgba(214, 178, 96, 0.84), var(--status-paused));
+  box-shadow: 0 0 8px rgba(230, 198, 124, 0.3);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .growth-meter-fill {
+    transition: none;
+  }
 }
 
 .status-pill {
@@ -865,6 +909,10 @@ body.focus-mode .studio-layout {
   max-width: min(82vh, 820px);
 }
 
+body.focus-mode .stage-preview {
+  gap: 8px;
+}
+
 body.focus-mode .canvas-frame {
   width: min(100%, 80vh, calc(100vh - 156px));
   width: min(100%, 80vh, calc(100dvh - 156px));
@@ -976,10 +1024,18 @@ body.focus-mode .toast {
     gap: 8px;
   }
 
+  body:not(.focus-mode) .stage-head {
+    gap: 4px;
+  }
+
   body:not(.focus-mode) .stage-meta {
     flex-wrap: wrap;
     font-size: 0.82rem;
     gap: 4px 8px;
+  }
+
+  body:not(.focus-mode) .growth-meter {
+    height: 5px;
   }
 
   body:not(.focus-mode) .canvas-frame {

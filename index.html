@@ -4,7 +4,7 @@
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <title>Snow Crystal Atelier｜雪の結晶シミュレーター</title>
-    <link rel="stylesheet" href="./style.css?v=20261228-8" />
+    <link rel="stylesheet" href="./style.css?v=20261228-12" />
   </head>
   <body>
     <div class="app-shell">
@@ -19,12 +19,26 @@
         <!-- 主役：結晶鑑賞ステージ -->
         <section class="stage-column" aria-label="結晶の鑑賞エリア">
           <div class="stage-preview">
-            <div class="stage-meta">
-              <div class="status-pill" aria-live="polite">
-                <span id="status-dot" class="status-dot" data-state="growing" aria-hidden="true"></span>
-                <span id="status-text">成長中 · 0%</span>
+            <div class="stage-head">
+              <div class="stage-meta">
+                <div class="status-pill" aria-live="polite">
+                  <span id="status-dot" class="status-dot" data-state="growing" aria-hidden="true"></span>
+                  <span id="status-text">成長中 · 0%</span>
+                </div>
+                <span id="condition-readout" class="condition-readout">-14.5℃ / 水蒸気 76%</span>
               </div>
-              <span id="condition-readout" class="condition-readout">-14.5℃ / 水蒸気 76%</span>
+              <div
+                id="growth-meter"
+                class="growth-meter"
+                role="progressbar"
+                aria-label="結晶の成長率"
+                aria-valuemin="0"
+                aria-valuemax="100"
+                aria-valuenow="0"
+                data-state="growing"
+              >
+                <div id="growth-meter-fill" class="growth-meter-fill"></div>
+              </div>
             </div>
 
             <div class="canvas-frame">
@@ -191,6 +205,6 @@
       <button id="toast-undo" type="button" class="toast-undo" hidden>元に戻す</button>
     </div>
 
-    <script type="module" src="./src/main.js?v=20261228-8"></script>
+    <script type="module" src="./src/main.js?v=20261228-12"></script>
   </body>
 </html>
