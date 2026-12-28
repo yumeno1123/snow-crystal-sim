@@ -4,7 +4,7 @@
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <title>Snow Crystal Atelier｜雪の結晶シミュレーター</title>
-    <link rel="stylesheet" href="./style.css?v=20261228-2" />
+    <link rel="stylesheet" href="./style.css?v=20261228-7" />
   </head>
   <body>
     <div class="app-shell">
@@ -13,30 +13,28 @@
           <h1 class="brand-title">Snow Crystal Atelier</h1>
           <p class="brand-sub">雪の結晶の成長と美しさを味わう観測室</p>
         </div>
-        <div class="theme-switcher" aria-label="背景色の切り替え">
-          <span class="theme-label">背景</span>
-          <div id="theme-group" class="theme-group" role="group" aria-label="背景テーマ"></div>
-        </div>
       </header>
 
       <main class="studio-layout">
         <!-- 主役：結晶鑑賞ステージ -->
         <section class="stage-column" aria-label="結晶の鑑賞エリア">
-          <div class="stage-meta">
-            <div class="status-pill" aria-live="polite">
-              <span id="status-dot" class="status-dot" data-state="growing" aria-hidden="true"></span>
-              <span id="status-text">成長中 · 0%</span>
+          <div class="stage-preview">
+            <div class="stage-meta">
+              <div class="status-pill" aria-live="polite">
+                <span id="status-dot" class="status-dot" data-state="growing" aria-hidden="true"></span>
+                <span id="status-text">成長中 · 0%</span>
+              </div>
+              <span id="condition-readout" class="condition-readout">-15.0℃ / 水蒸気 84%</span>
             </div>
-            <span id="condition-readout" class="condition-readout">-15.0℃ / 水蒸気 84%</span>
-          </div>
 
-          <div class="canvas-frame">
-            <canvas
-              id="crystal-canvas"
-              width="600"
-              height="600"
-              aria-label="リアルタイムに成長する雪の結晶"
-            ></canvas>
+            <div class="canvas-frame">
+              <canvas
+                id="crystal-canvas"
+                width="600"
+                height="600"
+                aria-label="リアルタイムに成長する雪の結晶"
+              ></canvas>
+            </div>
           </div>
 
           <div class="action-bar" role="toolbar" aria-label="結晶の操作">
@@ -60,24 +58,27 @@
 
         <!-- 操作パネル：2次元グラフ・微調整スライダー・代表プリセット -->
         <aside class="control-column" aria-label="結晶の条件設定">
-          <section class="control-section">
+          <section class="control-section diagram-section">
             <div class="section-head">
               <h2 class="section-title">雲の環境マップ</h2>
               <button id="btn-random" type="button" class="btn-inline">
                 一期一会（ランダム）
               </button>
             </div>
-            <p class="section-hint">
-              グラフ上をタップ・ドラッグして気温と水蒸気量を同時に選べます。名前を押すと代表結晶へ移動します。
-            </p>
 
             <div class="diagram-wrap">
               <div id="condition-diagram" class="condition-diagram"></div>
               <p id="diagram-pending-note" class="diagram-pending-note" hidden>
-                成長完了後の変更です。「新しく育てる」を押すとこの条件で育ちます。
+                成長完了後の変更です。マップをダブルタップするか「新しく育てる」を押すとこの条件で育ちます。
               </p>
             </div>
 
+            <p class="section-hint diagram-hint">
+              なぞって途中で条件変更、ダブルタップでその条件から新しく育てます（2回目を押したままドラッグも可）。名前タップで代表結晶へ移動します。
+            </p>
+          </section>
+
+          <section class="control-section sliders-section">
             <div class="slider-field">
               <div class="slider-header">
                 <label for="slider-temp" class="slider-label">気温（微調整）</label>
@@ -137,11 +138,20 @@
             </div>
           </section>
 
-          <hr class="section-divider" />
+          <hr class="section-divider presets-divider" />
 
-          <section class="control-section">
+          <section class="control-section presets-section">
             <h2 class="section-title">代表プリセット</h2>
             <div id="preset-list" class="preset-grid" role="group" aria-label="雪の結晶プリセット"></div>
+          </section>
+
+          <hr class="section-divider theme-divider" />
+
+          <section class="control-section theme-section" aria-label="背景色の切り替え">
+            <div class="theme-switcher">
+              <h2 class="section-title">背景色</h2>
+              <div id="theme-group" class="theme-group" role="group" aria-label="背景テーマ"></div>
+            </div>
           </section>
         </aside>
       </main>
@@ -181,6 +191,6 @@
       <button id="toast-undo" type="button" class="toast-undo" hidden>元に戻す</button>
     </div>
 
-    <script type="module" src="./src/main.js?v=20261228-2"></script>
+    <script type="module" src="./src/main.js?v=20261228-7"></script>
   </body>
 </html>

@@ -9,7 +9,7 @@ import {
 import { SnowCrystalSimulation } from './simulation.js';
 import { SnowCrystalRenderer } from './renderer.js';
 import { CrystalGallery, STORAGE_KEY } from './gallery.js';
-import { ConditionDiagram } from './diagram.js';
+import { ConditionDiagram } from './diagram.js?v=20261228-7';
 
 const SPEED_STEPS = {
   slow: 4,
@@ -48,6 +48,7 @@ class SnowCrystalApp {
       presets: PRESETS,
       onChange: (cond) => this.handleConditionInput(cond),
       onSelectPreset: (preset) => this.applyPreset(preset, true),
+      onRestartAt: (cond) => this.restartAtCondition(cond),
     });
     this.renderPresetButtons();
     this.renderThemeButtons();
@@ -284,6 +285,23 @@ class SnowCrystalApp {
     if (notify) {
       this.showToast(`「${preset.name}」の条件で成長を開始しました`);
     }
+  }
+
+  restartAtCondition(cond) {
+    const temperature =
+      typeof cond?.temperature === 'number' ? cond.temperature : this.sim.temperature;
+    const humidity =
+      typeof cond?.humidity === 'number' ? cond.humidity : this.sim.humidity;
+    const matchedPreset = PRESETS.find(
+      (p) => p.temperature === temperature && p.humidity === humidity
+    );
+    this.startSimulation(
+      { temperature, humidity, seed: createRandomSeed() },
+      matchedPreset ? matchedPreset.id : 'custom'
+    );
+    this.showToast(
+      `${temperature.toFixed(1)}℃ / 水蒸気 ${humidity}% から新しく成長を開始しました`
+    );
   }
 
   resetCrystal(newSeed = true) {

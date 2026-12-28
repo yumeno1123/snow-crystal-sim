@@ -28,6 +28,10 @@ const TEMP_TICKS = [-1, -5, -10, -15, -20, -25];
 const HUMIDITY_TICKS = [100, 80, 60, 40, 20];
 const HUMIDITY_LABEL_TICKS = [100, 60, 20];
 
+const DOUBLE_TAP_MAX_MS = 340;
+const DOUBLE_TAP_MAX_DIST_PX = 28;
+const TAP_MAX_DRAG_PX = 10;
+
 const TEMP_ZONES = [
   { from: -1, to: -4.5, tint: 'rgba(130, 185, 240, 0.055)' },
   { from: -4.5, to: -10, tint: 'rgba(155, 210, 250, 0.03)' },
@@ -106,16 +110,18 @@ function createSvgEl(tag, attrs = {}, text = null) {
  * プリセット名のタップで代表結晶へ素早く切り替えられる。
  */
 export class ConditionDiagram {
-  constructor(container, { presets, onChange, onSelectPreset }) {
+  constructor(container, { presets, onChange, onSelectPreset, onRestartAt = null }) {
     this.container = container;
     this.presets = presets;
     this.onChange = onChange;
     this.onSelectPreset = onSelectPreset;
+    this.onRestartAt = onRestartAt;
 
     this.currentTemp = -14.5;
     this.currentHumidity = 76;
     this.activePresetId = null;
-    this.activePointerId = null;
+    this.pointerSession = null;
+    this.lastTap = null;
     this.presetNodes = new Map();
 
     this.build();
@@ -161,10 +167,12 @@ export class ConditionDiagram {
       fill: 'transparent',
       tabindex: '0',
       role: 'slider',
-      'aria-label': '気温と水蒸気量を2次元グラフで選択（矢印キーでも調整可能）',
+      'aria-label':
+        '気温と水蒸気量を2次元グラフで選択（矢印キーで調整、Enterまたはダブルタップで再生成）',
     });
     svg.appendChild(this.hitSurface);
     svg.appendChild(this.buildPresetsLayer());
+    svg.appendChild(this.buildRippleLayer());
     svg.appendChild(this.buildHandleLayer());
 
     this.svg = svg;
@@ -397,6 +405,22 @@ export class ConditionDiagram {
     return presetGroup;
   }
 
+  buildRippleLayer() {
+    this.rippleWrap = createSvgEl('g', {
+      class: 'diagram-ripple-wrap',
+      transform: 'translate(0 0)',
+      'aria-hidden': 'true',
+    });
+    this.rippleCircle = createSvgEl('circle', {
+      class: 'diagram-ripple',
+      cx: 0,
+      cy: 0,
+      r: 8,
+    });
+    this.rippleWrap.appendChild(this.rippleCircle);
+    return this.rippleWrap;
+  }
+
   buildHandleLayer() {
     this.handleGroup = createSvgEl('g', { class: 'diagram-handle' });
     this.handleCircles = [
@@ -421,19 +445,68 @@ export class ConditionDiagram {
     };
   }
 
-  emitConditionFromClient(clientX, clientY) {
+  clientToCondition(clientX, clientY) {
     const pt = this.clientToSvgPoint(clientX, clientY);
-    const cond = diagramPointToCondition(pt.x, pt.y);
+    return diagramPointToCondition(pt.x, pt.y);
+  }
+
+  emitConditionFromClient(clientX, clientY) {
+    const cond = this.clientToCondition(clientX, clientY);
     if (cond.temperature !== this.currentTemp || cond.humidity !== this.currentHumidity) {
       this.onChange(cond);
     }
   }
 
+  playRestartPulse(temperature, humidity) {
+    if (!this.rippleWrap || !this.rippleCircle) return;
+    const pt = conditionToDiagramPoint(temperature, humidity);
+    this.rippleWrap.setAttribute(
+      'transform',
+      `translate(${pt.x.toFixed(2)} ${pt.y.toFixed(2)})`
+    );
+    this.rippleCircle.classList.remove('is-pulsing');
+    if (typeof this.rippleCircle.getBoundingClientRect === 'function') {
+      void this.rippleCircle.getBoundingClientRect();
+    }
+    this.rippleCircle.classList.add('is-pulsing');
+  }
+
+  triggerRestart(cond) {
+    if (typeof this.onRestartAt !== 'function') return;
+    this.playRestartPulse(cond.temperature, cond.humidity);
+    this.onRestartAt(cond);
+  }
+
+  isDoubleTapAt(clientX, clientY, now) {
+    const prev = this.lastTap;
+    return Boolean(
+      prev &&
+        now - prev.time <= DOUBLE_TAP_MAX_MS &&
+        Math.hypot(clientX - prev.x, clientY - prev.y) <= DOUBLE_TAP_MAX_DIST_PX
+    );
+  }
+
   bindEvents() {
-    const startDrag = (e) => {
+    const startDrag = (e, fromHandle) => {
       if (e.button !== undefined && e.button !== 0) return;
+      if (this.pointerSession && this.pointerSession.id !== e.pointerId) {
+        this.lastTap = null;
+        return;
+      }
       e.preventDefault();
-      this.activePointerId = e.pointerId;
+
+      const isDoubleTap = this.isDoubleTapAt(e.clientX, e.clientY, Date.now());
+      const restartCond = isDoubleTap ? this.lastTap.cond : null;
+
+      this.pointerSession = {
+        id: e.pointerId,
+        fromHandle,
+        restarted: isDoubleTap,
+        holdUntilDrag: fromHandle || isDoubleTap,
+        downX: e.clientX,
+        downY: e.clientY,
+        moved: false,
+      };
       this.svg.classList.add('is-dragging');
       if (this.svg.setPointerCapture) {
         try {
@@ -442,12 +515,19 @@ export class ConditionDiagram {
           // PointerCapture未対応環境ではそのまま継続
         }
       }
-      this.emitConditionFromClient(e.clientX, e.clientY);
+
+      if (isDoubleTap) {
+        this.lastTap = null;
+        this.triggerRestart(restartCond);
+      } else if (!fromHandle) {
+        this.emitConditionFromClient(e.clientX, e.clientY);
+      }
     };
 
-    const endDrag = (e) => {
-      if (this.activePointerId !== e.pointerId) return;
-      this.activePointerId = null;
+    const finishPointer = (e, cancelled) => {
+      const session = this.pointerSession;
+      if (!session || session.id !== e.pointerId) return;
+      this.pointerSession = null;
       this.svg.classList.remove('is-dragging');
       if (this.svg.releasePointerCapture) {
         try {
@@ -456,32 +536,62 @@ export class ConditionDiagram {
           // 既に解放済みの場合は無視
         }
       }
+
+      if (cancelled || session.moved || session.restarted) {
+        this.lastTap = null;
+        return;
+      }
+
+      const tapCond = session.fromHandle
+        ? { temperature: this.currentTemp, humidity: this.currentHumidity }
+        : this.clientToCondition(e.clientX, e.clientY);
+      this.lastTap = { time: Date.now(), x: e.clientX, y: e.clientY, cond: tapCond };
     };
 
-    this.hitSurface.addEventListener('pointerdown', startDrag);
-    this.handleGroup.addEventListener('pointerdown', startDrag);
+    this.hitSurface.addEventListener('pointerdown', (e) => startDrag(e, false));
+    this.handleGroup.addEventListener('pointerdown', (e) => startDrag(e, true));
     this.svg.addEventListener('pointermove', (e) => {
-      if (this.activePointerId !== e.pointerId) return;
+      const session = this.pointerSession;
+      if (!session || session.id !== e.pointerId) return;
       e.preventDefault();
-      this.emitConditionFromClient(e.clientX, e.clientY);
+      if (
+        !session.moved &&
+        Math.hypot(e.clientX - session.downX, e.clientY - session.downY) > TAP_MAX_DRAG_PX
+      ) {
+        session.moved = true;
+      }
+      if (!session.holdUntilDrag || session.moved) {
+        this.emitConditionFromClient(e.clientX, e.clientY);
+      }
     });
-    this.svg.addEventListener('pointerup', endDrag);
-    this.svg.addEventListener('pointercancel', endDrag);
+    this.svg.addEventListener('pointerup', (e) => finishPointer(e, false));
+    this.svg.addEventListener('pointercancel', (e) => finishPointer(e, true));
 
     for (const { node, preset } of this.presetNodes.values()) {
       node.addEventListener('click', (e) => {
         e.stopPropagation();
+        this.lastTap = null;
         this.onSelectPreset(preset);
       });
       node.addEventListener('keydown', (e) => {
         if (e.key !== 'Enter' && e.code !== 'Space') return;
         e.preventDefault();
         e.stopPropagation();
+        this.lastTap = null;
         this.onSelectPreset(preset);
       });
     }
 
     this.hitSurface.addEventListener('keydown', (e) => {
+      if (e.key === 'Enter') {
+        e.preventDefault();
+        this.triggerRestart({
+          temperature: this.currentTemp,
+          humidity: this.currentHumidity,
+        });
+        return;
+      }
+
       const tempStep = e.shiftKey ? 2.0 : 0.5;
       const humStep = e.shiftKey ? 5 : 2;
       const deltaMap = {

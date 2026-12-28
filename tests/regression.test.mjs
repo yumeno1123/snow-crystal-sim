@@ -8,6 +8,7 @@ import { PRESETS } from '../src/presets.js';
 import { SnowCrystalSimulation } from '../src/simulation.js';
 import { CrystalGallery, STORAGE_KEY } from '../src/gallery.js';
 import {
+  ConditionDiagram,
   PLOT_BOX,
   conditionToDiagramPoint,
   diagramPointToCondition,
@@ -446,4 +447,209 @@ test('#18 2次元環境マップ（中谷ダイヤグラム）が左-1℃・右-
   assert.match(html, /id="condition-diagram"/);
   assert.match(html, /src="\.\/src\/main\.js\?v=/);
   assert.match(html, /href="\.\/style\.css\?v=/);
+});
+
+test('#19 スマホ表示で結晶プレビューと環境マップが隣接配置され1画面に収まるCSS制約がある', () => {
+  const html = fs.readFileSync(path.join(ROOT_DIR, 'index.html'), 'utf8');
+  assert.match(html, /class="stage-preview"/);
+  assert.match(html, /class="control-section diagram-section"/);
+  assert.match(html, /class="control-section sliders-section"/);
+  assert.match(html, /class="control-section theme-section"/);
+  // 背景色選択はヘッダー内ではなく代表プリセットの下にあること
+  const headerBlock = html.slice(html.indexOf('<header'), html.indexOf('</header>'));
+  assert.equal(headerBlock.includes('id="theme-group"'), false);
+  assert.ok(html.indexOf('id="preset-list"') < html.indexOf('id="theme-group"'));
+
+  const css = fs.readFileSync(path.join(ROOT_DIR, 'style.css'), 'utf8');
+  assert.match(css, /\.brand\s*\{[^}]*display:\s*flex;/s);
+  assert.match(css, /\.brand-title\s*\{[^}]*white-space:\s*nowrap;/s);
+  assert.match(css, /\.brand-sub\s*\{[^}]*white-space:\s*nowrap;/s);
+  assert.match(css, /\.canvas-frame\s*\{[^}]*align-self:\s*center;/s);
+  assert.match(
+    css,
+    /@media\s*\(max-width:\s*860px\)[\s\S]*body:not\(\.focus-mode\)\s+\.studio-layout\s*\{[^}]*align-items:\s*stretch;/
+  );
+  assert.match(
+    css,
+    /@media\s*\(max-width:\s*860px\)[\s\S]*body:not\(\.focus-mode\)\s+\.stage-column,\s*body:not\(\.focus-mode\)\s+\.control-column\s*\{[^}]*display:\s*contents;/
+  );
+  assert.match(css, /body:not\(\.focus-mode\)\s+\.stage-preview\s*\{[^}]*order:\s*1;/);
+  assert.match(css, /body:not\(\.focus-mode\)\s+\.diagram-section\s*\{[^}]*order:\s*2;/);
+  assert.match(css, /body:not\(\.focus-mode\)\s+\.action-bar\s*\{[^}]*order:\s*3;/);
+  assert.match(css, /body:not\(\.focus-mode\)\s+\.presets-divider\s*\{[^}]*order:\s*5;/);
+  assert.match(css, /body:not\(\.focus-mode\)\s+\.theme-divider\s*\{[^}]*order:\s*7;/);
+  assert.match(css, /body:not\(\.focus-mode\)\s+\.theme-section\s*\{[^}]*order:\s*8;/);
+  assert.match(css, /body:not\(\.focus-mode\)\s+\.canvas-frame\s*\{[^}]*max-height:\s*42svh;/);
+});
+
+test('#20 環境マップのダブルタップ再生成が誤爆防止・ハンドル維持・Enter対応つきで動作する', () => {
+  function createMockEl(tag) {
+    const attrs = new Map();
+    const listeners = new Map();
+    const classes = new Set();
+    return {
+      tag,
+      children: [],
+      textContent: '',
+      classList: {
+        add: (c) => classes.add(c),
+        remove: (c) => classes.delete(c),
+        contains: (c) => classes.has(c),
+        toggle: (c, force) => (force ? classes.add(c) : classes.delete(c)),
+      },
+      setAttribute: (k, v) => attrs.set(k, String(v)),
+      getAttribute: (k) => attrs.get(k),
+      appendChild(child) {
+        this.children.push(child);
+        return child;
+      },
+      addEventListener(type, fn) {
+        if (!listeners.has(type)) listeners.set(type, []);
+        listeners.get(type).push(fn);
+      },
+      dispatch(type, event) {
+        const list = listeners.get(type) || [];
+        for (const fn of list) fn(event);
+      },
+      getBoundingClientRect: () => ({ left: 0, top: 0, width: 360, height: 228 }),
+    };
+  }
+
+  const prevDoc = globalThis.document;
+  globalThis.document = { createElementNS: (_ns, tag) => createMockEl(tag) };
+
+  try {
+    const container = createMockEl('div');
+    const changes = [];
+    const restarts = [];
+    const diagram = new ConditionDiagram(container, {
+      presets: PRESETS,
+      onChange: (c) => {
+        changes.push(c);
+        diagram.update({ temperature: c.temperature, humidity: c.humidity });
+      },
+      onSelectPreset: () => {},
+      onRestartAt: (c) => restarts.push(c),
+    });
+
+    const tapOn = (target, x, y, pointerId = 1) => {
+      const ev = {
+        button: 0,
+        pointerId,
+        clientX: x,
+        clientY: y,
+        preventDefault() {},
+      };
+      target.dispatch('pointerdown', ev);
+      diagram.svg.dispatch('pointerup', ev);
+    };
+
+    // 1. 単一タップは条件変更のみ（再生成しない）
+    const p1 = conditionToDiagramPoint(-10, 80);
+    tapOn(diagram.hitSurface, p1.x, p1.y, 1);
+    assert.equal(changes.length, 1);
+    assert.equal(restarts.length, 0);
+
+    // 2. 同じ場所を素早く2回タップすると再生成が1回発火し波紋クラスが付く
+    tapOn(diagram.hitSurface, p1.x + 3, p1.y - 2, 2);
+    assert.equal(restarts.length, 1);
+    assert.deepEqual(restarts[0], { temperature: -10, humidity: 80 });
+    assert.equal(diagram.rippleCircle.classList.contains('is-pulsing'), true);
+
+    // 3. 3回目（トリプルタップ）では二重発火しない
+    tapOn(diagram.hitSurface, p1.x, p1.y, 3);
+    assert.equal(restarts.length, 1);
+
+    // 4. 離れた別地点を連続タップしても誤発火しない
+    const p2 = conditionToDiagramPoint(-20, 40);
+    tapOn(diagram.hitSurface, p2.x, p2.y, 4);
+    assert.equal(restarts.length, 1);
+
+    // 5. ドラッグ直後のタップでは誤発火しない
+    const pStart = conditionToDiagramPoint(-15, 70);
+    const pEnd = conditionToDiagramPoint(-12, 70);
+    diagram.hitSurface.dispatch('pointerdown', {
+      button: 0,
+      pointerId: 5,
+      clientX: pStart.x,
+      clientY: pStart.y,
+      preventDefault() {},
+    });
+    diagram.svg.dispatch('pointermove', {
+      pointerId: 5,
+      clientX: pEnd.x,
+      clientY: pEnd.y,
+      preventDefault() {},
+    });
+    diagram.svg.dispatch('pointerup', {
+      pointerId: 5,
+      clientX: pEnd.x,
+      clientY: pEnd.y,
+      preventDefault() {},
+    });
+    tapOn(diagram.hitSurface, pEnd.x, pEnd.y, 6);
+    assert.equal(restarts.length, 1);
+
+    // 6. ハンドル上を少しズレてダブルタップしても現在条件を維持したまま再生成する
+    diagram.update({ temperature: -14.5, humidity: 76 });
+    diagram.lastTap = null;
+    const ph = conditionToDiagramPoint(-14.5, 76);
+    tapOn(diagram.handleGroup, ph.x + 4, ph.y + 4, 7);
+    tapOn(diagram.handleGroup, ph.x + 4, ph.y + 4, 8);
+    assert.equal(restarts.length, 2);
+    assert.deepEqual(restarts[1], { temperature: -14.5, humidity: 76 });
+
+    // 7. ダブルタップの2回目を離さずそのままドラッグで条件変更できる
+    diagram.lastTap = null;
+    const pTap = conditionToDiagramPoint(-5, 45);
+    const pDrag = conditionToDiagramPoint(-15, 85);
+    tapOn(diagram.hitSurface, pTap.x, pTap.y, 9);
+    const changesBeforeDrag = changes.length;
+    diagram.hitSurface.dispatch('pointerdown', {
+      button: 0,
+      pointerId: 10,
+      clientX: pTap.x + 2,
+      clientY: pTap.y - 2,
+      preventDefault() {},
+    });
+    // 指を離す前に再生成が即開始されること
+    assert.equal(restarts.length, 3);
+    assert.deepEqual(restarts[2], { temperature: -5, humidity: 45 });
+    // 微小なブレ（<=10px）では余計なonChangeが走らないこと
+    diagram.svg.dispatch('pointermove', {
+      pointerId: 10,
+      clientX: pTap.x + 5,
+      clientY: pTap.y - 4,
+      preventDefault() {},
+    });
+    assert.equal(changes.length, changesBeforeDrag);
+    // そのままドラッグすると新しい座標へ連続してパラメーター変更されること
+    diagram.svg.dispatch('pointermove', {
+      pointerId: 10,
+      clientX: pDrag.x,
+      clientY: pDrag.y,
+      preventDefault() {},
+    });
+    assert.equal(changes.length, changesBeforeDrag + 1);
+    assert.deepEqual(changes[changes.length - 1], { temperature: -15, humidity: 85 });
+    diagram.svg.dispatch('pointerup', {
+      pointerId: 10,
+      clientX: pDrag.x,
+      clientY: pDrag.y,
+      preventDefault() {},
+    });
+
+    // 8. キーボードEnterでも再生成できる
+    diagram.hitSurface.dispatch('keydown', { key: 'Enter', preventDefault() {} });
+    assert.equal(restarts.length, 4);
+    assert.deepEqual(restarts[3], { temperature: -15, humidity: 85 });
+
+    // 9. main.jsがonRestartAtとキャッシュバスト付きdiagram.jsを接続していること
+    const mainJs = fs.readFileSync(path.join(ROOT_DIR, 'src/main.js'), 'utf8');
+    assert.match(mainJs, /from '\.\/diagram\.js\?v=/);
+    assert.match(mainJs, /onRestartAt:/);
+    assert.match(mainJs, /restartAtCondition\(/);
+  } finally {
+    globalThis.document = prevDoc;
+  }
 });
