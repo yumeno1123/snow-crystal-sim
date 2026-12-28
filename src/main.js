@@ -8,11 +8,11 @@ import {
   describeHumidity,
   createRandomSeed,
   createRandomCondition,
-} from './presets.js?v=20261228-14';
-import { SnowCrystalSimulation } from './simulation.js?v=20261228-14';
-import { SnowCrystalRenderer } from './renderer.js?v=20261228-14';
-import { CrystalGallery, STORAGE_KEY, isSafeThumbnailUrl } from './gallery.js?v=20261228-14';
-import { ConditionDiagram } from './diagram.js?v=20261228-14';
+} from './presets.js?v=20261228-16';
+import { SnowCrystalSimulation } from './simulation.js?v=20261228-16';
+import { SnowCrystalRenderer } from './renderer.js?v=20261228-16';
+import { CrystalGallery, STORAGE_KEY, isSafeThumbnailUrl } from './gallery.js?v=20261228-16';
+import { ConditionDiagram } from './diagram.js?v=20261228-16';
 
 const SPEED_STEPS = {
   slow: 4,
@@ -158,8 +158,12 @@ class SnowCrystalApp {
       btn.className = isActive ? 'theme-btn is-active' : 'theme-btn';
       btn.dataset.themeId = theme.id;
       btn.setAttribute('aria-pressed', isActive ? 'true' : 'false');
+      const swatchBg =
+        theme.bgMode === 'diagonal'
+          ? `linear-gradient(155deg, ${theme.bgInner}, ${theme.bgMid || theme.bgOuter} 52%, ${theme.bgOuter})`
+          : `radial-gradient(circle, ${theme.bgInner}, ${theme.bgOuter})`;
       btn.innerHTML = `
-        <span class="theme-swatch" style="background: radial-gradient(circle, ${theme.bgInner}, ${theme.bgOuter});"></span>
+        <span class="theme-swatch" style="background: ${swatchBg};"></span>
         <span>${theme.label}</span>
       `;
       btn.addEventListener('click', () => {

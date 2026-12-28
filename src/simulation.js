@@ -1,4 +1,4 @@
-import { getAutoDriftMode } from './presets.js?v=20261228-14';
+import { getAutoDriftMode } from './presets.js?v=20261228-16';
 
 const SQRT3_HALF = Math.sqrt(3) / 2;
 const TEMP_MIN = -25;
@@ -287,6 +287,7 @@ export class SnowCrystalSimulation {
 
     // Gravner-Griffeath 4状態場
     this.attached = new Uint8Array(this.cellCount);     // a: 凍結フラグ (0/1)
+    this.frozenStep = new Int32Array(this.cellCount);   // 各セルが凍結したステップ（透明化・古い線の溶解用）
     this.neighborCount = new Uint8Array(this.cellCount);// 作業用: 隣接凍結数
     this.boundaryMass = new Float32Array(this.cellCount);// b: 境界擬似液体質量
     this.crystalMass = new Float32Array(this.cellCount); // c: 結晶氷質量（内部の筋・段差）
@@ -394,12 +395,14 @@ export class SnowCrystalSimulation {
 
     const { rho } = computeGrowthParams(this.temperature, this.humidity);
     this.attached.fill(0);
+    this.frozenStep.fill(-1);
     this.boundaryMass.fill(0);
     this.crystalMass.fill(0);
     this.vapor.fill(rho);
 
     // 中心の氷の核
     this.attached[0] = 1;
+    this.frozenStep[0] = 0;
     this.crystalMass[0] = 1.0;
     this.vapor[0] = 0;
 
@@ -616,6 +619,7 @@ export class SnowCrystalSimulation {
 
     const n = this.cellCount;
     const attached = this.attached;
+    const frozenStep = this.frozenStep;
     const neighborCount = this.neighborCount;
     const boundaryMass = this.boundaryMass;
     const crystalMass = this.crystalMass;
@@ -700,6 +704,7 @@ export class SnowCrystalSimulation {
 
       if (shouldAttach) {
         attached[i] = 1;
+        frozenStep[i] = this.stepCount + 1;
         crystalMass[i] += bi;
         boundaryMass[i] = 0;
         frozenCount++;

@@ -1,4 +1,4 @@
-import { BACKDROP_THEMES } from './presets.js?v=20261228-14';
+import { BACKDROP_THEMES } from './presets.js?v=20261228-16';
 
 const TWO_INV_SQRT3 = 2 / Math.sqrt(3);
 const HIST_BINS = 64;
@@ -39,12 +39,43 @@ function hexToRgb(hex) {
   ];
 }
 
-function fillRadialBackground(data, size, theme) {
-  const inner = hexToRgb(theme.bgInner);
-  const outer = hexToRgb(theme.bgOuter);
+function writeLerpRgb(data, ptr, fromRgb, toRgb, t) {
+  data[ptr] = Math.round(fromRgb[0] + (toRgb[0] - fromRgb[0]) * t);
+  data[ptr + 1] = Math.round(fromRgb[1] + (toRgb[1] - fromRgb[1]) * t);
+  data[ptr + 2] = Math.round(fromRgb[2] + (toRgb[2] - fromRgb[2]) * t);
+  data[ptr + 3] = 255;
+}
+
+function fillBackground(data, size, theme) {
   const half = size * 0.5;
   const invHalf = 1 / half;
 
+  if (theme.bgMode === 'diagonal') {
+    const topRight = hexToRgb(theme.bgInner);
+    const mid = hexToRgb(theme.bgMid || theme.bgOuter);
+    const bottomLeft = hexToRgb(theme.bgOuter);
+
+    let ptr = 0;
+    for (let py = 0; py < size; py++) {
+      const ny = (py + 0.5 - half) * invHalf;
+      for (let px = 0; px < size; px++) {
+        const nx = (px + 0.5 - half) * invHalf;
+        // 右上の明るい銀白から左下の深い瑠璃色へなめらかに移ろう斜光グラデーション
+        const rawT = clamp(0.56 + (-nx * 0.32 + ny * 0.88) * 0.56, 0, 1);
+        const t = smoothstep(0.0, 1.0, rawT);
+        if (t < 0.48) {
+          writeLerpRgb(data, ptr, topRight, mid, t / 0.48);
+        } else {
+          writeLerpRgb(data, ptr, mid, bottomLeft, (t - 0.48) / 0.52);
+        }
+        ptr += 4;
+      }
+    }
+    return;
+  }
+
+  const inner = hexToRgb(theme.bgInner);
+  const outer = hexToRgb(theme.bgOuter);
   let ptr = 0;
   for (let py = 0; py < size; py++) {
     const ny = (py + 0.5 - half) * invHalf;
@@ -52,11 +83,7 @@ function fillRadialBackground(data, size, theme) {
     for (let px = 0; px < size; px++) {
       const nx = (px + 0.5 - half) * invHalf;
       const r = Math.min(1.25, Math.sqrt(nx * nx + ny2));
-      const t = smoothstep(0.0, 1.15, r);
-      data[ptr] = Math.round(inner[0] + (outer[0] - inner[0]) * t);
-      data[ptr + 1] = Math.round(inner[1] + (outer[1] - inner[1]) * t);
-      data[ptr + 2] = Math.round(inner[2] + (outer[2] - inner[2]) * t);
-      data[ptr + 3] = 255;
+      writeLerpRgb(data, ptr, inner, outer, smoothstep(0.0, 1.15, r));
       ptr += 4;
     }
   }
@@ -88,10 +115,11 @@ function computeActiveBounds(sim, size, pxPerHex, padPx = 4, sampleStep = 1) {
   };
 }
 
-function addColdHalo(data, ptr, distHex, invHaloHex, halo) {
+function addColdHalo(data, ptr, distHex, invHaloHex, halo, strength = 0.05) {
+  if (strength <= 0) return;
   const hRatio = 1 - distHex * invHaloHex;
   if (hRatio <= 0) return;
-  const haloStr = hRatio * hRatio * 0.14;
+  const haloStr = hRatio * hRatio * strength;
   data[ptr] = Math.min(255, data[ptr] + halo[0] * haloStr);
   data[ptr + 1] = Math.min(255, data[ptr + 1] + halo[1] * haloStr);
   data[ptr + 2] = Math.min(255, data[ptr + 2] + halo[2] * haloStr);
@@ -110,25 +138,90 @@ function addVaporMist(data, ptr, vapor, i0, i1, i2, w0, w1, w2, fade, vaporTint)
   data[ptr + 2] = Math.min(255, data[ptr + 2] + vaporTint[2] * mist);
 }
 
-function writeSurfaceSample(hImg, mImg, pIdx, heightBuf, i0, i1, i2, f0, f1, f2, w0, w1, w2) {
+function writeSurfaceSample(
+  hImg,
+  mImg,
+  fImg,
+  pIdx,
+  heightBuf,
+  freshnessBuf,
+  i0,
+  i1,
+  i2,
+  f0,
+  f1,
+  f2,
+  w0,
+  w1,
+  w2
+) {
   const mask = w0 * f0 + w1 * f1 + w2 * f2;
   mImg[pIdx] = mask;
-  if (mask > 0.05) {
-    const hSum =
-      (f0 ? w0 * heightBuf[i0] : 0) +
-      (f1 ? w1 * heightBuf[i1] : 0) +
-      (f2 ? w2 * heightBuf[i2] : 0);
-    hImg[pIdx] = (hSum / mask) * smoothstep(0.18, 0.55, mask);
+  if (mask <= 0.05) return;
+
+  const invMask = 1 / mask;
+  const hSum =
+    (f0 ? w0 * heightBuf[i0] : 0) +
+    (f1 ? w1 * heightBuf[i1] : 0) +
+    (f2 ? w2 * heightBuf[i2] : 0);
+  hImg[pIdx] = hSum * invMask * smoothstep(0.18, 0.55, mask);
+
+  const frSum =
+    (f0 ? w0 * freshnessBuf[i0] : 0) +
+    (f1 ? w1 * freshnessBuf[i1] : 0) +
+    (f2 ? w2 * freshnessBuf[i2] : 0);
+  fImg[pIdx] = frSum * invMask;
+}
+
+/**
+ * 凍結セル同士のみで複数パス平滑化し、外周輪郭を鈍らせずに内部の細かい凹凸だけ均した基準面を作る。
+ */
+function smoothFrozenHeights(bufA, bufB, attached, neighbors, cellCount, passes = 4) {
+  let src = bufA;
+  let dst = bufB;
+  for (let pass = 0; pass < passes; pass++) {
+    for (let i = 0; i < cellCount; i++) {
+      if (!attached[i]) {
+        dst[i] = 0;
+        continue;
+      }
+      let sum = src[i] * 2.0;
+      let weight = 2.0;
+      const base = i * 6;
+      for (let d = 0; d < 6; d++) {
+        const ni = neighbors[base + d];
+        if (attached[ni]) {
+          sum += src[ni];
+          weight += 1.0;
+        }
+      }
+      dst[i] = sum / weight;
+    }
+    const tmp = src;
+    src = dst;
+    dst = tmp;
   }
+  return src;
 }
 
 /**
  * 画面空間の3×3 Sobel勾配と曲率（ラプラシアン）を用いて、
- * 透明なガラス氷の透過・エッジのフレネル光・内部リブの輝きを合成する。
+ * 透明なガラス氷の背景屈折・純白の鋭い輝き・反対斜面の深い屈折影を合成する。
+ * 成長から時間が経った内側ほど細かい線を溶かし、大きな骨格と育つ縁を残す。
  */
-function shadeOpticalIcePass(data, hImg, mImg, size, bounds, theme, sampleStep = 1) {
+function shadeOpticalIcePass(data, bgData, hImg, mImg, fImg, size, bounds, theme, sampleStep = 1) {
   const { minY, maxY, minX, maxX } = bounds;
-  const { iceBase, iceMid, iceBright, grooveShadow, glassBaseOpacity } = theme;
+  const {
+    iceBase,
+    iceMid,
+    iceBright,
+    darkRefractTint = [5, 14, 48],
+    grooveShadow,
+    glassBaseOpacity,
+    refractStrength = 1.0,
+    bevelShadowStrength = 0.6,
+    bgMode = 'radial',
+  } = theme;
   const baseR = iceBase[0];
   const baseG = iceBase[1];
   const baseB = iceBase[2];
@@ -141,9 +234,17 @@ function shadeOpticalIcePass(data, hImg, mImg, size, bounds, theme, sampleStep =
   const brR = iceBright[0];
   const brG = iceBright[1];
   const brB = iceBright[2];
+  const drR = darkRefractTint[0];
+  const drG = darkRefractTint[1];
+  const drB = darkRefractTint[2];
   const grR = grooveShadow[0];
   const grG = grooveShadow[1];
   const grB = grooveShadow[2];
+
+  const isDiagonal = bgMode === 'diagonal';
+  const maxCoord = size - 1;
+  // 画面解像度に合わせて屈折シフト量を比例させ、ライブ表示とPNG書き出しで同じ屈折感にする
+  const refrPx = (size / 520) * (isDiagonal ? 165 : 46) * refractStrength;
 
   const rowStep = size * sampleStep;
   const startY = Math.max(sampleStep, minY);
@@ -175,29 +276,33 @@ function shadeOpticalIcePass(data, hImg, mImg, size, bounds, theme, sampleStep =
       const gx = (hTR + 2 * hR + hBR - (hTL + 2 * hL + hBL)) * 0.25;
       const gy = (hBL + 2 * hB + hBR - (hTL + 2 * hT + hTR)) * 0.25;
       const lap = hC - (hT + hB + hL + hR) * 0.25;
-      const ridge = clamp(lap * 9.0, 0, 0.85);
-      const groove = clamp(-lap * 9.0, 0, 0.9);
+      const ridge = clamp(lap * 9.5, 0, 0.95);
+      const groove = clamp(-lap * 9.5, 0, 0.95);
 
-      // 外周輪郭の向き（外向き法線）から、光の当たる縁だけ自然に光らせる
+      // 外周輪郭の向き（外向き法線）から、光の当たる縁と暗い屈折縁を切り分ける
       const mgx = mImg[pIdx + sampleStep] - mImg[pIdx - sampleStep];
       const mgy = mImg[pIdx + rowStep] - mImg[pIdx - rowStep];
       let outerRim = 0;
       let litRim = 0;
+      let shadowRim = 0;
+      let ex = 0;
+      let ey = 0;
       if (mgx !== 0 || mgy !== 0) {
         const mLen = Math.hypot(mgx, mgy);
-        outerRim = clamp(mLen * 1.15, 0, 1);
+        outerRim = clamp(mLen * 1.18, 0, 1);
         if (mLen > 0.001) {
           const invLen = -1 / mLen;
-          const ex = mgx * invLen;
-          const ey = mgy * invLen;
-          const rimDot1 = Math.max(0, ex * L1X + ey * L1Y);
-          const rimDot2 = Math.max(0, ex * L2X + ey * L2Y);
-          litRim = outerRim * clamp(rimDot1 * 0.92 + rimDot2 * 0.32, 0, 1);
+          ex = mgx * invLen;
+          ey = mgy * invLen;
+          const rimDot1 = ex * L1X + ey * L1Y;
+          const rimDot2 = ex * L2X + ey * L2Y;
+          litRim = outerRim * clamp(Math.max(0, rimDot1) * 0.95 + Math.max(0, rimDot2) * 0.45, 0, 1);
+          shadowRim = outerRim * clamp(Math.max(0, -rimDot1) * 0.85, 0, 1);
         }
       }
 
-      const nx = -gx * 5.0;
-      const ny = -gy * 5.0;
+      const nx = -gx * 5.6;
+      const ny = -gy * 5.6;
       const nInv = 1 / Math.sqrt(nx * nx + ny * ny + 1.0);
       const nnx = nx * nInv;
       const nny = ny * nInv;
@@ -206,6 +311,8 @@ function shadeOpticalIcePass(data, hImg, mImg, size, bounds, theme, sampleStep =
       // 主光＋反対側補助光による斜光ライティング
       const diff1 = Math.max(0, nnx * L1X + nny * L1Y + nnz * L1Z);
       const diff2 = Math.max(0, nnx * L2X + nny * L2Y + nnz * L2Z);
+      // 光源と逆向きに傾いた切子面（深い屈折影が入る側）
+      const backTilt = clamp(-(nnx * L1X + nny * L1Y) * 1.35, 0, 1);
 
       const nh1 = Math.max(0, nnx * H1X + nny * H1Y + nnz * H1Z);
       const s1_2 = nh1 * nh1;
@@ -222,61 +329,128 @@ function shadeOpticalIcePass(data, hImg, mImg, size, bounds, theme, sampleStep =
 
       // 境界の段差で一律に白くならないよう、外周付近のフレネルと稜線は光の向きで強弱をつける
       const omz = 1 - nnz;
-      const rawFresnel = clamp(omz * Math.sqrt(omz) * 1.85, 0, 1);
-      const dirFactor = clamp(0.16 + diff1 * 0.95 + diff2 * 0.38, 0.16, 1.0);
+      const rawFresnel = clamp(omz * Math.sqrt(omz) * 2.15, 0, 1);
+      const dirFactor = clamp(0.18 + diff1 * 0.96 + diff2 * 0.42, 0.18, 1.0);
       const edgeScale = 1 - outerRim * (1 - dirFactor);
-      const fresnel = rawFresnel * edgeScale;
-      const ridgeDir = ridge * edgeScale;
+
+      // 成長から時間が経った内側ほど細かい線を透かして消し、強い骨格の筋と外周・育つ先端を残す
+      const fresh = fImg[pIdx];
+      const clearMask = (1 - outerRim) * (1 - fresh);
+      const ridgeKeep = 1 - clearMask * (1 - smoothstep(0.18, 0.52, ridge) * 0.52);
+      const slopeKeep = 1 - clearMask * (1 - smoothstep(0.18, 0.54, rawFresnel) * 0.50);
+      const grooveKeep = 1 - clearMask * 0.58;
+      const specKeep = 0.42 + 0.58 * slopeKeep;
+
+      const fresnel = rawFresnel * edgeScale * slopeKeep;
+      const ridgeDir = ridge * edgeScale * ridgeKeep;
+      const effGroove = groove * grooveKeep;
+      const effBackTilt = backTilt * slopeKeep;
+      const effSpec1 = spec1 * specKeep;
+      const effSpec2 = spec2 * specKeep;
       const thickness = clamp((hC - 0.22) / 0.96, 0, 1);
 
-      const glassOpacity = clamp(
-        glassBaseOpacity +
-          thickness * thickness * 0.13 +
-          fresnel * 0.36 +
-          outerRim * 0.05 +
-          litRim * 0.22 +
-          ridgeDir * 0.22 +
-          spec1 * 0.52 +
-          spec2 * 0.26,
+      // 1. 本物のガラス屈折（スネルの法則）：外向きの斜面ほど反対側の背景色を引き込む（微小な色分散つき）
+      const ptr = pIdx * 4;
+      let bgR = data[ptr];
+      let bgG = data[ptr + 1];
+      let bgB = data[ptr + 2];
+
+      const tiltMag = Math.abs(nnx) + Math.abs(nny) + outerRim;
+      if (bgData && tiltMag > 0.03) {
+        const refrScale = 0.35 + 0.65 * slopeKeep;
+        const rvx = nnx * refrScale + ex * outerRim * 1.15;
+        const rvy = nny * refrScale + ey * outerRim * 1.15;
+        const dxG = rvx * refrPx;
+        const dyG = rvy * refrPx;
+
+        // 微細なプリズム色分散（氷の屈折率差により反対側へ曲げてサンプル）
+        const rx = clamp(Math.round(px - dxG * 0.93), 0, maxCoord);
+        const ry = clamp(Math.round(py - dyG * 0.93), 0, maxCoord);
+        const gxPx = clamp(Math.round(px - dxG), 0, maxCoord);
+        const gyPx = clamp(Math.round(py - dyG), 0, maxCoord);
+        const bx = clamp(Math.round(px - dxG * 1.08), 0, maxCoord);
+        const by = clamp(Math.round(py - dyG * 1.08), 0, maxCoord);
+
+        const refrMix = clamp(
+          alpha * (rawFresnel * slopeKeep * (isDiagonal ? 1.45 : 1.1) + outerRim * 0.96),
+          0,
+          0.98
+        );
+        const refrR = bgData[(ry * size + rx) * 4];
+        const refrG = bgData[(gyPx * size + gxPx) * 4 + 1];
+        const refrB = bgData[(by * size + bx) * 4 + 2];
+
+        bgR += (refrR - bgR) * refrMix;
+        bgG += (refrG - bgG) * refrMix;
+        bgB += (refrB - bgB) * refrMix;
+      }
+
+      // 2. 切子面の裏側・くぼみに入る「深い瑠璃色の屈折影」（純白の線のすぐ隣を引き締める）
+      const upperBevelShadow = isDiagonal
+        ? clamp((-nny * slopeKeep * 0.72 + Math.max(0, -ey) * outerRim * 0.95), 0, 1)
+        : 0;
+      const darkRefract = clamp(
+        alpha *
+          bevelShadowStrength *
+          (effGroove * 0.78 +
+            effBackTilt * 0.56 +
+            shadowRim * (isDiagonal ? 0.52 : 0.44) +
+            upperBevelShadow * 0.65),
         0,
         0.86
       );
+      bgR += (drR - bgR) * darkRefract;
+      bgG += (drG - bgG) * darkRefract;
+      bgB += (drB - bgB) * darkRefract;
 
-      const midMix = thickness * 0.62;
-      let r = baseR + midMix * spanR + diff1 * 28 + diff2 * 14 - groove * grR;
-      let g = baseG + midMix * spanG + diff1 * 32 + diff2 * 17 - groove * grG;
-      let b = baseB + midMix * spanB + diff1 * 24 + diff2 * 19 - groove * grB;
+      // 3. ガラス本体の透過と、純白にきらめく宝石エッジ・骨格リブ
+      const glassOpacity = clamp(
+        glassBaseOpacity +
+          thickness * thickness * 0.018 +
+          fresnel * 0.42 +
+          outerRim * 0.08 +
+          litRim * 0.48 +
+          ridgeDir * 0.36 +
+          effSpec1 * 0.72 +
+          effSpec2 * 0.34,
+        0,
+        0.96
+      );
 
-      // 縁と斜面はまず淡い氷色（iceMid）へ寄せ、白ハイライト（iceBright）は強い光・鏡面反射に絞る
-      const iceGlow = clamp(fresnel * 0.42 + litRim * 0.45 + outerRim * 0.10, 0, 0.85);
+      const midMix = thickness * 0.48;
+      let r = baseR + midMix * spanR + diff1 * 30 + diff2 * 15 - effGroove * grR;
+      let g = baseG + midMix * spanG + diff1 * 34 + diff2 * 18 - effGroove * grG;
+      let b = baseB + midMix * spanB + diff1 * 26 + diff2 * 20 - effGroove * grB;
+
+      // 縁と斜面は透明感のある氷白（iceMid）へ寄せ、強い光・稜線・鏡面反射で純白（iceBright）へ抜ける
+      const iceGlow = clamp(fresnel * 0.56 + litRim * 0.62 + outerRim * 0.16, 0, 0.92);
       r += (midR - r) * iceGlow;
       g += (midG - g) * iceGlow;
       b += (midB - b) * iceGlow;
 
       const shine = clamp(
-        fresnel * dirFactor * 0.28 +
-          litRim * litRim * 0.38 +
-          ridgeDir * 0.46 +
-          spec1 * 1.0 +
-          spec2 * 0.48,
+        fresnel * dirFactor * 0.52 +
+          litRim * 0.74 +
+          ridgeDir * 0.72 +
+          effSpec1 * 1.0 +
+          effSpec2 * 0.62,
         0,
-        0.92
+        0.98
       );
       r += (brR - r) * shine;
       g += (brG - g) * shine;
       b += (brB - b) * shine;
 
-      // ごく繊細な光学分散（暗視野斜光の微かな青・暖ハイライト差）
-      r = clamp(r + spec2 * 14 - spec1 * 4, 0, 255);
-      g = clamp(g + spec1 * 4, 0, 255);
-      b = clamp(b + spec1 * 16, 0, 255);
+      // ごく繊細な光学分散ハイライト
+      r = clamp(r + effSpec2 * 14 - effSpec1 * 3, 0, 255);
+      g = clamp(g + effSpec1 * 4, 0, 255);
+      b = clamp(b + effSpec1 * 14, 0, 255);
 
-      const ptr = pIdx * 4;
       const op = alpha * glassOpacity;
-      const invOp = (1 - op) * (1 - groove * 0.24);
-      data[ptr] = Math.round(data[ptr] * invOp + r * op);
-      data[ptr + 1] = Math.round(data[ptr + 1] * invOp + g * op);
-      data[ptr + 2] = Math.round(data[ptr + 2] * invOp + b * op);
+      const invOp = 1 - op;
+      data[ptr] = Math.round(bgR * invOp + r * op);
+      data[ptr + 1] = Math.round(bgG * invOp + g * op);
+      data[ptr + 2] = Math.round(bgB * invOp + b * op);
     }
   }
 }
@@ -296,6 +470,7 @@ export class SnowCrystalRenderer {
     // 画面空間法線計算用の再利用バッファ（フレームごとのGC発生を防止）
     this.heightImg = new Float32Array(bufferSize * bufferSize);
     this.maskImg = new Float32Array(bufferSize * bufferSize);
+    this.freshnessImg = new Float32Array(bufferSize * bufferSize);
     this.histBins = new Uint32Array(HIST_BINS);
 
     this.theme = BACKDROP_THEMES[0];
@@ -307,6 +482,10 @@ export class SnowCrystalRenderer {
     this.pixelMapRadius = 0;
 
     this.heightBuf = null;
+    this.rawHeightBuf = null;
+    this.smoothBufA = null;
+    this.smoothBufB = null;
+    this.freshnessBuf = null;
   }
 
   setTheme(themeId) {
@@ -326,7 +505,7 @@ export class SnowCrystalRenderer {
     }
 
     const buf = new Uint8ClampedArray(size * size * 4);
-    fillRadialBackground(buf, size, this.theme);
+    fillBackground(buf, size, this.theme);
 
     this.bgCache = buf;
     this.bgCacheSize = size;
@@ -336,17 +515,26 @@ export class SnowCrystalRenderer {
 
   /**
    * 結晶氷質量 c[i] を 2%〜98.5% パーセンタイルで正規化し、
-   * 極端な1点スパイクに潰されず内部の筋・段差・年輪がくっきり映える高さ場を作る。
+   * 成長から時間が経った内側ほど細かい凹凸をなめらかに溶かしつつ
+   * 大きな骨格の筋と育ったばかりの縁を際立たせる高さ場・鮮度場を作る。
    */
   ensureCellBuffers(sim) {
     const n = sim.cellCount;
     if (!this.heightBuf || this.heightBuf.length !== n) {
       this.heightBuf = new Float32Array(n);
+      this.rawHeightBuf = new Float32Array(n);
+      this.smoothBufA = new Float32Array(n);
+      this.smoothBufB = new Float32Array(n);
+      this.freshnessBuf = new Float32Array(n);
     }
 
     const attached = sim.attached;
     const crystalMass = sim.crystalMass;
+    const frozenStep = sim.frozenStep;
+    const neighbors = sim.neighbors;
     const heightBuf = this.heightBuf;
+    const rawHeightBuf = this.rawHeightBuf;
+    const freshnessBuf = this.freshnessBuf;
 
     let rawMin = Infinity;
     let rawMax = -Infinity;
@@ -360,6 +548,8 @@ export class SnowCrystalRenderer {
         count++;
       } else {
         heightBuf[i] = 0;
+        rawHeightBuf[i] = 0;
+        freshnessBuf[i] = 0;
       }
     }
 
@@ -402,11 +592,35 @@ export class SnowCrystalRenderer {
     }
 
     const invRange = 1 / Math.max(0.12, maxC - minC);
+    const currentStep = sim.stepCount || 0;
+    const fadeSpan = Math.max(55, currentStep * 0.16);
+
     for (let i = 0; i < n; i++) {
       if (attached[i]) {
         const norm = clamp((crystalMass[i] - minC) * invRange, 0, 1);
-        heightBuf[i] = 0.24 + Math.pow(norm, 0.82) * 0.96;
+        const h = 0.24 + Math.pow(norm, 0.82) * 0.96;
+        rawHeightBuf[i] = h;
+        this.smoothBufA[i] = h;
+        if (frozenStep && frozenStep[i] >= 0) {
+          const age = Math.max(0, currentStep - frozenStep[i]);
+          freshnessBuf[i] = 1 - smoothstep(0.05, 1.0, age / fadeSpan);
+        } else {
+          freshnessBuf[i] = 1;
+        }
       }
+    }
+
+    const smoothed = smoothFrozenHeights(this.smoothBufA, this.smoothBufB, attached, neighbors, n);
+
+    // 古いセルほど細かい線を基準面へ溶かし、太い骨格の段差だけ繊細に残す
+    for (let i = 0; i < n; i++) {
+      if (!attached[i]) continue;
+      const raw = rawHeightBuf[i];
+      const smooth = smoothed[i];
+      const ageClear = 1 - freshnessBuf[i];
+      const majorRibKeep = smoothstep(0.065, 0.25, Math.abs(raw - smooth)) * 0.44;
+      const dissolve = ageClear * (0.94 - majorRibKeep);
+      heightBuf[i] = raw + (smooth - raw) * dissolve;
     }
   }
 
@@ -484,35 +698,40 @@ export class SnowCrystalRenderer {
     const size = this.bufferSize;
     const data = this.imageData.data;
     const theme = this.theme;
+    const bgData = this.ensureBgBuffer(size);
 
-    data.set(this.ensureBgBuffer(size));
+    data.set(bgData);
     this.ensureCellBuffers(sim);
 
     const map = this.ensurePixelMap(sim);
     const { i0Arr, i1Arr, i2Arr, w0Arr, w1Arr, w2Arr, distHexArr, pxPerHex } = map;
     const heightBuf = this.heightBuf;
+    const freshnessBuf = this.freshnessBuf;
     const attached = sim.attached;
     const vapor = sim.vapor;
     const hImg = this.heightImg;
     const mImg = this.maskImg;
+    const fImg = this.freshnessImg;
 
     const bounds = computeActiveBounds(sim, size, pxPerHex, 2, 1);
     const { activeHexR, padMinY, padMaxY, padMinX, padMaxX, invHaloHex } = bounds;
-    const { haloColor: halo, vaporTint } = theme;
+    const { haloColor: halo, haloStrength = 0.05, vaporTint, bgMode = 'radial' } = theme;
+    const showMist = bgMode !== 'diagonal';
 
-    // Pass 1: 対象領域のみ背景ハロー・水蒸気ヴェール・高さ場/マスク場を構築
+    // Pass 1: 対象領域のみ背景ハロー・水蒸気ヴェール・高さ場/マスク場/鮮度場を構築
     for (let py = padMinY; py <= padMaxY; py++) {
       const rowBase = py * size;
       for (let px = padMinX; px <= padMaxX; px++) {
         const pIdx = rowBase + px;
         hImg[pIdx] = 0;
         mImg[pIdx] = 0;
+        fImg[pIdx] = 0;
 
         const distHex = distHexArr[pIdx];
         if (distHex > activeHexR) continue;
 
         const ptr = pIdx * 4;
-        addColdHalo(data, ptr, distHex, invHaloHex, halo);
+        addColdHalo(data, ptr, distHex, invHaloHex, halo, haloStrength);
 
         const i0 = i0Arr[pIdx];
         const i1 = i1Arr[pIdx];
@@ -526,28 +745,46 @@ export class SnowCrystalRenderer {
         const w2 = w2Arr[pIdx];
 
         if ((f0 | f1 | f2) === 0) {
-          addVaporMist(
-            data,
-            ptr,
-            vapor,
-            i0,
-            i1,
-            i2,
-            w0,
-            w1,
-            w2,
-            1 - distHex * invHaloHex,
-            vaporTint
-          );
+          if (showMist) {
+            addVaporMist(
+              data,
+              ptr,
+              vapor,
+              i0,
+              i1,
+              i2,
+              w0,
+              w1,
+              w2,
+              1 - distHex * invHaloHex,
+              vaporTint
+            );
+          }
           continue;
         }
 
-        writeSurfaceSample(hImg, mImg, pIdx, heightBuf, i0, i1, i2, f0, f1, f2, w0, w1, w2);
+        writeSurfaceSample(
+          hImg,
+          mImg,
+          fImg,
+          pIdx,
+          heightBuf,
+          freshnessBuf,
+          i0,
+          i1,
+          i2,
+          f0,
+          f1,
+          f2,
+          w0,
+          w1,
+          w2
+        );
       }
     }
 
-    // Pass 2: 透明ガラス氷の暗視野シェーディング
-    shadeOpticalIcePass(data, hImg, mImg, size, bounds, theme, 1);
+    // Pass 2: 透明ガラス氷の屈折＆暗視野シェーディング
+    shadeOpticalIcePass(data, bgData, hImg, mImg, fImg, size, bounds, theme, 1);
   }
 
   /**
@@ -557,19 +794,22 @@ export class SnowCrystalRenderer {
     const data = imageData.data;
     const theme = this.theme;
     this.ensureCellBuffers(sim);
-    fillRadialBackground(data, size, theme);
+    fillBackground(data, size, theme);
+    const bgData = new Uint8ClampedArray(data);
 
     const heightBuf = this.heightBuf;
+    const freshnessBuf = this.freshnessBuf;
     const attached = sim.attached;
     const hImg = new Float32Array(size * size);
     const mImg = new Float32Array(size * size);
+    const fImg = new Float32Array(size * size);
 
     const half = size * 0.5;
     const hexPerPx = computeHexPerPx(sim.radius, half);
     const sampleStep = Math.max(1, Math.round(size / 540));
     const bounds = computeActiveBounds(sim, size, 1 / hexPerPx, sampleStep + 1, sampleStep);
     const { activeHexR, padMinY, padMaxY, padMinX, padMaxX, invHaloHex } = bounds;
-    const { haloColor: halo } = theme;
+    const { haloColor: halo, haloStrength = 0.05 } = theme;
 
     for (let py = padMinY; py <= padMaxY; py++) {
       const dy = py + 0.5 - half;
@@ -583,7 +823,7 @@ export class SnowCrystalRenderer {
         if (distHex > activeHexR) continue;
 
         const pIdx = rowOffset + px;
-        addColdHalo(data, pIdx * 4, distHex, invHaloHex, halo);
+        addColdHalo(data, pIdx * 4, distHex, invHaloHex, halo, haloStrength);
 
         const rf = TWO_INV_SQRT3 * hy;
         const qf = hx - 0.5 * rf;
@@ -620,11 +860,27 @@ export class SnowCrystalRenderer {
         const f2 = i2 >= 0 ? attached[i2] : 0;
         if ((f0 | f1 | f2) === 0) continue;
 
-        writeSurfaceSample(hImg, mImg, pIdx, heightBuf, i0, i1, i2, f0, f1, f2, w0, w1, w2);
+        writeSurfaceSample(
+          hImg,
+          mImg,
+          fImg,
+          pIdx,
+          heightBuf,
+          freshnessBuf,
+          i0,
+          i1,
+          i2,
+          f0,
+          f1,
+          f2,
+          w0,
+          w1,
+          w2
+        );
       }
     }
 
-    shadeOpticalIcePass(data, hImg, mImg, size, bounds, theme, sampleStep);
+    shadeOpticalIcePass(data, bgData, hImg, mImg, fImg, size, bounds, theme, sampleStep);
   }
 
   render(sim) {

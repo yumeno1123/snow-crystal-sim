@@ -4,8 +4,9 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
-import { PRESETS, AUTO_DRIFT_MODES } from '../src/presets.js';
+import { PRESETS, AUTO_DRIFT_MODES, BACKDROP_THEMES } from '../src/presets.js';
 import { SnowCrystalSimulation } from '../src/simulation.js';
+import { SnowCrystalRenderer } from '../src/renderer.js';
 import { CrystalGallery, STORAGE_KEY, isSafeThumbnailUrl } from '../src/gallery.js';
 import {
   ConditionDiagram,
@@ -1084,4 +1085,148 @@ test('#31 UI/UX改善（当たり判定拡大・鑑賞保存・結晶名・折�
   assert.match(html, /<button[\s\S]*?id="auto-drift-status"/);
   assert.match(html, /title="再生・一時停止（Space）"/);
   assert.match(mainJs, /resumeAutoDrift\(\)/);
+});
+
+function withMockCanvasDocument(fn) {
+  const prevDoc = globalThis.document;
+  globalThis.document = {
+    createElement: () => ({
+      width: 0,
+      height: 0,
+      getContext: () => ({
+        createImageData: (w, h) => ({ data: new Uint8ClampedArray(w * h * 4) }),
+        clearRect: () => {},
+        drawImage: () => {},
+        putImageData: () => {},
+      }),
+    }),
+  };
+  try {
+    fn();
+  } finally {
+    globalThis.document = prevDoc;
+  }
+}
+
+test('#32 成長に伴う古い内側の線の溶解と透明ガラス描画・図鑑再現の一致が機能する', () => {
+  withMockCanvasDocument(() => {
+    const sim = new SnowCrystalSimulation(112);
+    sim.reset({ temperature: -14.5, humidity: 76, seed: 14576 });
+    assert.equal(sim.frozenStep[0], 0);
+    assert.equal(sim.frozenStep[10], -1);
+
+    const renderer = new SnowCrystalRenderer(globalThis.document.createElement('canvas'), 180);
+
+    // 成長序盤（step 220）で直近に凍結したセル群（step 170〜220）の鮮度・凹凸の標準偏差を記録
+    sim.step(220);
+    renderer.ensureCellBuffers(sim);
+    const earlyCells = [];
+    for (let i = 1; i < sim.cellCount; i++) {
+      if (sim.attached[i] && sim.frozenStep[i] >= 170 && sim.frozenStep[i] <= 220) {
+        earlyCells.push(i);
+      }
+    }
+    assert.ok(earlyCells.length >= 20, '序盤に凍結したセルが十分あること');
+    const measureSpread = (indices, buf) => {
+      let sum = 0;
+      for (const i of indices) sum += buf[i];
+      const mean = sum / indices.length;
+      let v = 0;
+      for (const i of indices) v += (buf[i] - mean) ** 2;
+      return Math.sqrt(v / indices.length);
+    };
+    const earlyFreshAvg =
+      earlyCells.reduce((acc, i) => acc + renderer.freshnessBuf[i], 0) / earlyCells.length;
+    const earlySpread = measureSpread(earlyCells, renderer.heightBuf);
+
+    // さらに成長させると、同じセル群が内側へ入り鮮度が落ち、細かい凹凸（線）がなめらかに溶ける
+    sim.step(500);
+    renderer.ensureCellBuffers(sim);
+    const agedFreshAvg =
+      earlyCells.reduce((acc, i) => acc + renderer.freshnessBuf[i], 0) / earlyCells.length;
+    const agedSpread = measureSpread(earlyCells, renderer.heightBuf);
+
+    assert.ok(
+      earlyFreshAvg > 0.45 && agedFreshAvg < 0.05,
+      `成長後に古いセルの鮮度が低下すること (${earlyFreshAvg.toFixed(2)} -> ${agedFreshAvg.toFixed(2)})`
+    );
+    assert.ok(
+      agedSpread < earlySpread * 0.85,
+      `成長後に古い内側セルの細かい凹凸が溶けてなめらかになること (${earlySpread.toFixed(4)} -> ${agedSpread.toFixed(4)})`
+    );
+
+    // 直近に凍結した外縁セルは鮮度が高く保たれる
+    let recentMaxFresh = 0;
+    for (let i = 0; i < sim.cellCount; i++) {
+      if (sim.attached[i] && sim.frozenStep[i] >= sim.stepCount - 5) {
+        if (renderer.freshnessBuf[i] > recentMaxFresh) recentMaxFresh = renderer.freshnessBuf[i];
+      }
+    }
+    assert.ok(recentMaxFresh > 0.9, `直近凍結セルの鮮度が高いこと (${recentMaxFresh.toFixed(2)})`);
+
+    // renderFast・renderToImageData の両方が破綻なく描画できること
+    renderer.renderFast(sim);
+    const img = { data: new Uint8ClampedArray(180 * 180 * 4) };
+    renderer.renderToImageData(sim, img, 180);
+    assert.equal(img.data[3], 255);
+
+    // 図鑑再現（同条件・同シード）で frozenStep も完全一致すること
+    const replay = new SnowCrystalSimulation(112);
+    replay.reset({ temperature: -14.5, humidity: 76, seed: 14576 });
+    replay.step(sim.stepCount);
+    assert.deepEqual(Array.from(replay.frozenStep), Array.from(sim.frozenStep));
+  });
+});
+
+test('#33 群青・斜光テーマの追加とガラス屈折・斜光グラデーション描画が正しく機能する', () => {
+  withMockCanvasDocument(() => {
+    const ids = BACKDROP_THEMES.map((t) => t.id);
+    assert.deepEqual(ids, ['indigo', 'cobalt', 'prism', 'obsidian', 'frost']);
+
+    const sim = new SnowCrystalSimulation(112);
+    sim.reset({ temperature: -12.5, humidity: 54, seed: 12554 });
+    sim.step(400);
+
+    const renderer = new SnowCrystalRenderer(globalThis.document.createElement('canvas'), 160);
+
+    // 全5テーマでライブ描画・高解像度書き出し描画が破綻せず完了すること
+    for (const theme of BACKDROP_THEMES) {
+      renderer.setTheme(theme.id);
+      renderer.renderFast(sim);
+      const img = { data: new Uint8ClampedArray(160 * 160 * 4) };
+      renderer.renderToImageData(sim, img, 160);
+      assert.equal(img.data[3], 255, `${theme.id}: アルファ値が255であること`);
+    }
+
+    // 「斜光（prism）」は右上（明）から左下（深い瑠璃）への斜めグラデーションになること
+    renderer.setTheme('prism');
+    const prismImg = { data: new Uint8ClampedArray(160 * 160 * 4) };
+    renderer.renderToImageData(sim, prismImg, 160);
+    const pxLum = (x, y) => {
+      const i = (y * 160 + x) * 4;
+      return 0.299 * prismImg.data[i] + 0.587 * prismImg.data[i + 1] + 0.114 * prismImg.data[i + 2];
+    };
+    const topRightLum = pxLum(150, 10);
+    const bottomLeftLum = pxLum(10, 150);
+    assert.ok(
+      topRightLum > bottomLeftLum + 100,
+      `斜光背景で右上が左下より十分明るいこと (右上=${topRightLum.toFixed(1)}, 左下=${bottomLeftLum.toFixed(1)})`
+    );
+
+    // ミニ図鑑でも新テーマ（cobalt / prism）が正規テーマとして保持されること
+    const mock = createStorageMock();
+    globalThis.window = { localStorage: mock.localStorage };
+    const gallery = new CrystalGallery();
+    const saved = gallery.add({
+      name: '斜光の星板',
+      temperature: -12.5,
+      humidity: 54,
+      seed: 12554,
+      stepCount: 400,
+      themeId: 'prism',
+      thumbnail: 'data:image/jpeg;base64,AAA=',
+    });
+    assert.equal(saved.ok, true);
+    assert.equal(gallery.getAll()[0].themeId, 'prism');
+  });
 });
