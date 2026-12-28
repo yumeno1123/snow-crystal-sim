@@ -1,4 +1,4 @@
-import { BACKDROP_THEMES } from './presets.js?v=20261228-19';
+import { BACKDROP_THEMES } from './presets.js?v=20261228-21';
 
 const TWO_INV_SQRT3 = 2 / Math.sqrt(3);
 const HIST_BINS = 64;
@@ -6,8 +6,9 @@ const DISPLAY_MARGIN_SCALE = 1.07;
 const BEVEL_WIDTH_HEX = 3.2;
 const BLOOM_STRENGTH_DIAGONAL = 0.14;
 const BLOOM_STRENGTH_RADIAL = 0.20;
+export const MAX_LIGHT_ELEVATION = 0.55;
 
-// 斜光暗視野照明（主光＋反対側の補助リム光）の固定ベクトル
+// 斜光暗視野照明（主光＋反対側の補助リム光）の基準ベクトル
 const L1X = -0.58;
 const L1Y = -0.68;
 const L1Z = 0.45;
@@ -24,8 +25,85 @@ const H2X = L2X / H2_LEN;
 const H2Y = L2Y / H2_LEN;
 const H2Z = (L2Z + 1) / H2_LEN;
 
+const DEFAULT_LIGHT_RIG = Object.freeze({
+  isDefault: true,
+  l1x: L1X,
+  l1y: L1Y,
+  l1z: L1Z,
+  h1x: H1X,
+  h1y: H1Y,
+  h1z: H1Z,
+  l2x: L2X,
+  l2y: L2Y,
+  l2z: L2Z,
+  h2x: H2X,
+  h2y: H2Y,
+  h2z: H2Z,
+  envKeyX: 0.46,
+  envKeyY: 0.89,
+  envFillX: 0.58,
+  envFillY: 0.81,
+  envShift: 0,
+});
+
 function clamp(v, min, max) {
   return v < min ? min : v > max ? max : v;
+}
+
+function finiteOr(value, fallback) {
+  return typeof value === 'number' && Number.isFinite(value) ? value : fallback;
+}
+
+function rotateAndTiltLight(bx, by, bz, cosA, sinA, elevDelta) {
+  const rx = bx * cosA - by * sinA;
+  const ry = bx * sinA + by * cosA;
+  const horiz = Math.hypot(rx, ry);
+  const baseLen = Math.hypot(horiz, bz);
+  const baseElev = Math.atan2(bz, horiz);
+  const nextElev = clamp(baseElev + elevDelta, 0.16, 1.38);
+  const nextHoriz = Math.cos(nextElev) * baseLen;
+  const nextZ = Math.sin(nextElev) * baseLen;
+  const scale = horiz > 1e-6 ? nextHoriz / horiz : 0;
+  const x = rx * scale;
+  const y = ry * scale;
+  const z = nextZ;
+  const hLen = Math.hypot(x, y, z + 1);
+  return { x, y, z, hx: x / hLen, hy: y / hLen, hz: (z + 1) / hLen };
+}
+
+export function computeLightRig(lightAzimuth = 0, lightElevation = 0) {
+  const az = Number.isFinite(lightAzimuth) ? lightAzimuth : 0;
+  const el = Number.isFinite(lightElevation)
+    ? clamp(lightElevation, -MAX_LIGHT_ELEVATION, MAX_LIGHT_ELEVATION)
+    : 0;
+  if (Math.abs(az) < 1e-6 && Math.abs(el) < 1e-6) {
+    return DEFAULT_LIGHT_RIG;
+  }
+
+  const cosA = Math.cos(az);
+  const sinA = Math.sin(az);
+  const l1 = rotateAndTiltLight(L1X, L1Y, L1Z, cosA, sinA, el);
+  const l2 = rotateAndTiltLight(L2X, L2Y, L2Z, cosA, sinA, -el * 0.45);
+  return {
+    isDefault: false,
+    l1x: l1.x,
+    l1y: l1.y,
+    l1z: l1.z,
+    h1x: l1.hx,
+    h1y: l1.hy,
+    h1z: l1.hz,
+    l2x: l2.x,
+    l2y: l2.y,
+    l2z: l2.z,
+    h2x: l2.hx,
+    h2y: l2.hy,
+    h2z: l2.hz,
+    envKeyX: 0.46 * cosA - 0.89 * sinA,
+    envKeyY: 0.46 * sinA + 0.89 * cosA,
+    envFillX: 0.58 * cosA - 0.81 * sinA,
+    envFillY: 0.58 * sinA + 0.81 * cosA,
+    envShift: el * 0.32,
+  };
 }
 
 function smoothstep(edge0, edge1, x) {
@@ -347,7 +425,8 @@ function shadeOpticalIcePass(
   size,
   bounds,
   theme,
-  sampleStep = 1
+  sampleStep = 1,
+  lightRig = DEFAULT_LIGHT_RIG
 ) {
   const { minY, maxY, minX, maxX } = bounds;
   const {
@@ -361,6 +440,30 @@ function shadeOpticalIcePass(
     bevelShadowStrength = 0.6,
     bgMode = 'radial',
   } = theme;
+  const {
+    isDefault: isDefaultLight,
+    l1x,
+    l1y,
+    l1z,
+    h1x,
+    h1y,
+    h1z,
+    l2x,
+    l2y,
+    l2z,
+    h2x,
+    h2y,
+    h2z,
+    envKeyX,
+    envKeyY,
+    envFillX,
+    envFillY,
+    envShift,
+  } = lightRig;
+  const envKeyLo = clamp(0.26 - envShift, 0.06, 0.46);
+  const envKeyHi = envKeyLo + 0.52;
+  const envFillLo = clamp(0.38 + envShift * 0.6, 0.16, 0.58);
+  const envFillHi = envFillLo + 0.50;
   const baseR = iceBase[0];
   const baseG = iceBase[1];
   const baseB = iceBase[2];
@@ -384,8 +487,12 @@ function shadeOpticalIcePass(
   const maxCoord = size - 1;
   const resScale = size / 520;
   const refrPx = resScale * (isDiagonal ? 185 : 54) * refractStrength;
-  const shadowDx = Math.max(2, Math.round(4 * resScale));
-  const shadowDy = Math.max(2, Math.round(6 * resScale));
+  const shadowDx = isDefaultLight
+    ? Math.max(2, Math.round(4 * resScale))
+    : Math.round(-l1x * 7.2 * resScale);
+  const shadowDy = isDefaultLight
+    ? Math.max(2, Math.round(6 * resScale))
+    : Math.round(-l1y * 8.6 * resScale);
 
   const step2 = sampleStep * 2;
   const rowStep = size * sampleStep;
@@ -405,14 +512,18 @@ function shadeOpticalIcePass(
 
       // 斜光モードでは結晶のすぐ下に極薄いガラス透過影を落とし、スライド上の立体感を演出
       if (mask <= 0.31) {
-        if (isDiagonal && px >= shadowDx && py >= shadowDy) {
-          const castMask = mImg[(py - shadowDy) * size + (px - shadowDx)];
-          if (castMask > 0.35) {
-            const ptr = pIdx * 4;
-            const sh = (castMask - 0.35) * 0.22;
-            data[ptr] = Math.round(data[ptr] + (drR - data[ptr]) * sh);
-            data[ptr + 1] = Math.round(data[ptr + 1] + (drG - data[ptr + 1]) * sh);
-            data[ptr + 2] = Math.round(data[ptr + 2] + (drB - data[ptr + 2]) * sh);
+        if (isDiagonal) {
+          const sx = px - shadowDx;
+          const sy = py - shadowDy;
+          if (sx >= 0 && sx <= maxCoord && sy >= 0 && sy <= maxCoord) {
+            const castMask = mImg[sy * size + sx];
+            if (castMask > 0.35) {
+              const ptr = pIdx * 4;
+              const sh = (castMask - 0.35) * 0.22;
+              data[ptr] = Math.round(data[ptr] + (drR - data[ptr]) * sh);
+              data[ptr + 1] = Math.round(data[ptr + 1] + (drG - data[ptr + 1]) * sh);
+              data[ptr + 2] = Math.round(data[ptr + 2] + (drB - data[ptr + 2]) * sh);
+            }
           }
         }
         continue;
@@ -460,8 +571,8 @@ function shadeOpticalIcePass(
           const invLen = -1 / mLen;
           ex = mgx * invLen;
           ey = mgy * invLen;
-          const rimDot1 = ex * L1X + ey * L1Y;
-          const rimDot2 = ex * L2X + ey * L2Y;
+          const rimDot1 = ex * l1x + ey * l1y;
+          const rimDot2 = ex * l2x + ey * l2y;
           litRim =
             outerRim * clamp(Math.max(0, rimDot1) * 1.05 + Math.max(0, rimDot2) * 0.56, 0, 1);
           shadowRim = outerRim * clamp(Math.max(0, -rimDot1) * 0.92, 0, 1);
@@ -479,15 +590,15 @@ function shadeOpticalIcePass(
       // 反射ベクトル（視線(0,0,1)に対する鏡面反射）で冷たいシャープな反射帯を映し込む
       const refX = 2 * nnz * nnx;
       const refY = 2 * nnz * nny;
-      const envKey = smoothstep(0.26, 0.78, -(refX * 0.46 + refY * 0.89));
-      const envFill = smoothstep(0.38, 0.88, refX * 0.58 + refY * 0.81);
+      const envKey = smoothstep(envKeyLo, envKeyHi, -(refX * envKeyX + refY * envKeyY));
+      const envFill = smoothstep(envFillLo, envFillHi, refX * envFillX + refY * envFillY);
 
-      const diff1 = Math.max(0, nnx * L1X + nny * L1Y + nnz * L1Z);
-      const diff2 = Math.max(0, nnx * L2X + nny * L2Y + nnz * L2Z);
-      const backTilt = clamp(-(nnx * L1X + nny * L1Y) * 1.55, 0, 1);
+      const diff1 = Math.max(0, nnx * l1x + nny * l1y + nnz * l1z);
+      const diff2 = Math.max(0, nnx * l2x + nny * l2y + nnz * l2z);
+      const backTilt = clamp(-(nnx * l1x + nny * l1y) * 1.55, 0, 1);
 
       // 針のように鋭い結晶カットの鏡面反射（nh1^64, nh2^36）
-      const nh1 = Math.max(0, nnx * H1X + nny * H1Y + nnz * H1Z);
+      const nh1 = Math.max(0, nnx * h1x + nny * h1y + nnz * h1z);
       const s1_2 = nh1 * nh1;
       const s1_4 = s1_2 * s1_2;
       const s1_8 = s1_4 * s1_4;
@@ -495,7 +606,7 @@ function shadeOpticalIcePass(
       const s1_32 = s1_16 * s1_16;
       const spec1 = s1_32 * s1_32; // nh1^64
 
-      const nh2 = Math.max(0, nnx * H2X + nny * H2Y + nnz * H2Z);
+      const nh2 = Math.max(0, nnx * h2x + nny * h2y + nnz * h2z);
       const s2_2 = nh2 * nh2;
       const s2_4 = s2_2 * s2_2;
       const s2_8 = s2_4 * s2_4;
@@ -700,6 +811,17 @@ export class SnowCrystalRenderer {
     this.edgeDistBuf = null;
     this.bfsQueue = null;
     this.freshnessBuf = null;
+
+    this.cellCacheSim = null;
+    this.cellCacheStep = -1;
+    this.cellCacheFrozen = -1;
+    this.cellCacheSeed = -1;
+    this.cellCacheTemp = NaN;
+    this.cellCacheHum = NaN;
+
+    this.crystalAngle = 0;
+    this.lightAzimuth = 0;
+    this.lightElevation = 0;
   }
 
   setTheme(themeId) {
@@ -707,6 +829,30 @@ export class SnowCrystalRenderer {
     if (found) {
       this.theme = found;
     }
+  }
+
+  setViewPose({ crystalAngle, lightAzimuth, lightElevation } = {}) {
+    this.crystalAngle = finiteOr(crystalAngle, this.crystalAngle);
+    this.lightAzimuth = finiteOr(lightAzimuth, this.lightAzimuth);
+    this.lightElevation = clamp(
+      finiteOr(lightElevation, this.lightElevation),
+      -MAX_LIGHT_ELEVATION,
+      MAX_LIGHT_ELEVATION
+    );
+  }
+
+  getViewPose() {
+    return {
+      crystalAngle: this.crystalAngle,
+      lightAzimuth: this.lightAzimuth,
+      lightElevation: this.lightElevation,
+    };
+  }
+
+  resetViewPose() {
+    this.crystalAngle = 0;
+    this.lightAzimuth = 0;
+    this.lightElevation = 0;
   }
 
   ensureBgBuffer(size) {
@@ -733,6 +879,18 @@ export class SnowCrystalRenderer {
    */
   ensureCellBuffers(sim) {
     const n = sim.cellCount;
+    if (
+      this.heightBuf &&
+      this.heightBuf.length === n &&
+      this.cellCacheSim === sim &&
+      this.cellCacheStep === sim.stepCount &&
+      this.cellCacheFrozen === sim.frozenCellCount &&
+      this.cellCacheSeed === sim.seed &&
+      this.cellCacheTemp === sim.temperature &&
+      this.cellCacheHum === sim.humidity
+    ) {
+      return;
+    }
     if (!this.heightBuf || this.heightBuf.length !== n) {
       this.heightBuf = new Float32Array(n);
       this.rawHeightBuf = new Float32Array(n);
@@ -865,6 +1023,13 @@ export class SnowCrystalRenderer {
 
       heightBuf[i] = 0.08 + bevelH * 0.62 + (macro - 0.20) * 0.22 + sculptedRib * 1.45 + microDetail;
     }
+
+    this.cellCacheSim = sim;
+    this.cellCacheStep = sim.stepCount;
+    this.cellCacheFrozen = sim.frozenCellCount;
+    this.cellCacheSeed = sim.seed;
+    this.cellCacheTemp = sim.temperature;
+    this.cellCacheHum = sim.humidity;
   }
 
   ensurePixelMap(sim) {
@@ -964,9 +1129,16 @@ export class SnowCrystalRenderer {
     // 前回の結晶のマスクが領域外へ残って斜光影に混入するのを防ぐため確実にゼロクリア
     this.maskImg.fill(0);
 
+    const hasCrystalRotation = Math.abs(this.crystalAngle) >= 1e-6;
+    const half = size * 0.5;
+    const hexPerPx = 1 / pxPerHex;
+    const cosC = hasCrystalRotation ? Math.cos(this.crystalAngle) : 1;
+    const sinC = hasCrystalRotation ? Math.sin(this.crystalAngle) : 0;
+
     // Pass 1: 対象領域のみ背景ハロー・水蒸気ヴェール・高さ場/マスク場/鮮度場を構築
     for (let py = padMinY; py <= padMaxY; py++) {
       const rowBase = py * size;
+      const hx0 = hasCrystalRotation ? -(py + 0.5 - half) * hexPerPx : 0;
       for (let px = padMinX; px <= padMaxX; px++) {
         const pIdx = rowBase + px;
         hImg[pIdx] = 0;
@@ -979,16 +1151,51 @@ export class SnowCrystalRenderer {
         const ptr = pIdx * 4;
         addColdHalo(data, ptr, distHex, invHaloHex, halo, haloStrength);
 
-        const i0 = i0Arr[pIdx];
-        const i1 = i1Arr[pIdx];
-        const i2 = i2Arr[pIdx];
+        let i0;
+        let i1;
+        let i2;
+        let w0;
+        let w1;
+        let w2;
+
+        if (!hasCrystalRotation) {
+          i0 = i0Arr[pIdx];
+          i1 = i1Arr[pIdx];
+          i2 = i2Arr[pIdx];
+          w0 = w0Arr[pIdx];
+          w1 = w1Arr[pIdx];
+          w2 = w2Arr[pIdx];
+        } else {
+          const hy0 = (px + 0.5 - half) * hexPerPx;
+          const hx = hx0 * cosC + hy0 * sinC;
+          const hy = -hx0 * sinC + hy0 * cosC;
+          const rf = TWO_INV_SQRT3 * hy;
+          const qf = hx - 0.5 * rf;
+          const q0 = Math.floor(qf);
+          const r0 = Math.floor(rf);
+          const fq = qf - q0;
+          const fr = rf - r0;
+
+          if (fq + fr <= 1.0) {
+            i0 = sim.getCellIndex(q0, r0);
+            i1 = sim.getCellIndex(q0 + 1, r0);
+            i2 = sim.getCellIndex(q0, r0 + 1);
+            w0 = 1.0 - fq - fr;
+            w1 = fq;
+            w2 = fr;
+          } else {
+            i0 = sim.getCellIndex(q0 + 1, r0 + 1);
+            i1 = sim.getCellIndex(q0, r0 + 1);
+            i2 = sim.getCellIndex(q0 + 1, r0);
+            w0 = fq + fr - 1.0;
+            w1 = 1.0 - fq;
+            w2 = 1.0 - fr;
+          }
+        }
 
         const f0 = i0 >= 0 ? attached[i0] : 0;
         const f1 = i1 >= 0 ? attached[i1] : 0;
         const f2 = i2 >= 0 ? attached[i2] : 0;
-        const w0 = w0Arr[pIdx];
-        const w1 = w1Arr[pIdx];
-        const w2 = w2Arr[pIdx];
 
         if ((f0 | f1 | f2) === 0) {
           if (showMist) {
@@ -1032,7 +1239,21 @@ export class SnowCrystalRenderer {
     // Pass 2: 物理ガラス屈折・鋭利な切子面シェーディング＋点ハイライト抽出（画面ぼかしなしでエッジを維持）
     this.bloomA.fill(0);
     this.bloomB.fill(0);
-    shadeOpticalIcePass(data, bgData, hImg, mImg, fImg, this.bloomA, this.bloomW, size, bounds, theme, 1);
+    const lightRig = computeLightRig(this.lightAzimuth, this.lightElevation);
+    shadeOpticalIcePass(
+      data,
+      bgData,
+      hImg,
+      mImg,
+      fImg,
+      this.bloomA,
+      this.bloomW,
+      size,
+      bounds,
+      theme,
+      1,
+      lightRig
+    );
 
     // Pass 3: 強い点ハイライトのみに極小の冷たいきらめき（タイトブルーム）を添える
     const bloomStrength = bgMode === 'diagonal' ? BLOOM_STRENGTH_DIAGONAL : BLOOM_STRENGTH_RADIAL;
@@ -1042,7 +1263,7 @@ export class SnowCrystalRenderer {
   /**
    * 任意解像度への高精細レンダリング（1400×1400 PNG書き出し用）
    */
-  renderToImageData(sim, imageData, size) {
+  renderToImageData(sim, imageData, size, pose = null) {
     const data = imageData.data;
     const theme = this.theme;
     this.ensureCellBuffers(sim);
@@ -1063,20 +1284,30 @@ export class SnowCrystalRenderer {
     const { activeHexR, padMinY, padMaxY, padMinX, padMaxX, invHaloHex } = bounds;
     const { haloColor: halo, haloStrength = 0.05, bgMode = 'radial' } = theme;
 
+    const crystalAngle = finiteOr(pose?.crystalAngle, this.crystalAngle);
+    const lightAzimuth = finiteOr(pose?.lightAzimuth, this.lightAzimuth);
+    const lightElevation = finiteOr(pose?.lightElevation, this.lightElevation);
+
+    const hasCrystalRotation = Math.abs(crystalAngle) >= 1e-6;
+    const cosC = hasCrystalRotation ? Math.cos(crystalAngle) : 1;
+    const sinC = hasCrystalRotation ? Math.sin(crystalAngle) : 0;
+
     for (let py = padMinY; py <= padMaxY; py++) {
       const dy = py + 0.5 - half;
-      const hx = -dy * hexPerPx;
+      const hx0 = -dy * hexPerPx;
       const rowOffset = py * size;
 
       for (let px = padMinX; px <= padMaxX; px++) {
         const dx = px + 0.5 - half;
-        const hy = dx * hexPerPx;
-        const distHex = Math.hypot(hx, hy);
+        const hy0 = dx * hexPerPx;
+        const distHex = Math.hypot(hx0, hy0);
         if (distHex > activeHexR) continue;
 
         const pIdx = rowOffset + px;
         addColdHalo(data, pIdx * 4, distHex, invHaloHex, halo, haloStrength);
 
+        const hx = hasCrystalRotation ? hx0 * cosC + hy0 * sinC : hx0;
+        const hy = hasCrystalRotation ? -hx0 * sinC + hy0 * cosC : hy0;
         const rf = TWO_INV_SQRT3 * hy;
         const qf = hx - 0.5 * rf;
         const q0 = Math.floor(qf);
@@ -1136,8 +1367,22 @@ export class SnowCrystalRenderer {
     const bh = Math.ceil(size / 4) + 2;
     const bloomA = new Float32Array(bw * bh * 3);
     const bloomB = new Float32Array(bw * bh * 3);
+    const lightRig = computeLightRig(lightAzimuth, lightElevation);
 
-    shadeOpticalIcePass(data, bgData, hImg, mImg, fImg, bloomA, bw, size, bounds, theme, sampleStep);
+    shadeOpticalIcePass(
+      data,
+      bgData,
+      hImg,
+      mImg,
+      fImg,
+      bloomA,
+      bw,
+      size,
+      bounds,
+      theme,
+      sampleStep,
+      lightRig
+    );
     const bloomStrength = bgMode === 'diagonal' ? BLOOM_STRENGTH_DIAGONAL : BLOOM_STRENGTH_RADIAL;
     applySpecularBloom(data, bloomA, bloomB, bw, bh, size, bounds, bloomStrength);
   }
@@ -1165,14 +1410,14 @@ export class SnowCrystalRenderer {
     return thumbCanvas.toDataURL('image/jpeg', 0.84);
   }
 
-  renderExportCanvas(sim, size) {
+  renderExportCanvas(sim, size, pose = null) {
     const exportCanvas = document.createElement('canvas');
     exportCanvas.width = size;
     exportCanvas.height = size;
     try {
       const eCtx = exportCanvas.getContext('2d');
       const imgData = eCtx.createImageData(size, size);
-      this.renderToImageData(sim, imgData, size);
+      this.renderToImageData(sim, imgData, size, pose);
       eCtx.putImageData(imgData, 0, 0);
       return exportCanvas;
     } catch (err) {
@@ -1182,8 +1427,8 @@ export class SnowCrystalRenderer {
     }
   }
 
-  exportHighResPng(sim, size = 1400) {
-    const exportCanvas = this.renderExportCanvas(sim, size);
+  exportHighResPng(sim, size = 1400, pose = null) {
+    const exportCanvas = this.renderExportCanvas(sim, size, pose);
     try {
       return exportCanvas.toDataURL('image/png');
     } finally {
@@ -1192,8 +1437,8 @@ export class SnowCrystalRenderer {
     }
   }
 
-  exportHighResPngBlob(sim, size = 1400) {
-    const exportCanvas = this.renderExportCanvas(sim, size);
+  exportHighResPngBlob(sim, size = 1400, pose = null) {
+    const exportCanvas = this.renderExportCanvas(sim, size, pose);
     const cleanup = () => {
       exportCanvas.width = 0;
       exportCanvas.height = 0;

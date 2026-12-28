@@ -4,9 +4,9 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
-import { PRESETS, AUTO_DRIFT_MODES, BACKDROP_THEMES } from '../src/presets.js';
+import { PRESETS, AUTO_DRIFT_MODES, BACKDROP_THEMES, getAutoDriftMode } from '../src/presets.js';
 import { SnowCrystalSimulation } from '../src/simulation.js';
-import { SnowCrystalRenderer } from '../src/renderer.js';
+import { SnowCrystalRenderer, computeLightRig } from '../src/renderer.js';
 import { CrystalGallery, STORAGE_KEY, isSafeThumbnailUrl } from '../src/gallery.js';
 import {
   ConditionDiagram,
@@ -275,7 +275,8 @@ test('#4 #6 #7 #8 #9 README整合・PNG連打ガード・ショートカット�
   assert.match(mainJs, /isActive \? 'theme-btn is-active' : 'theme-btn'/);
   // #9: conditional rAF loop with stopLoop
   assert.match(mainJs, /cancelAnimationFrame/);
-  assert.match(mainJs, /if \(this\.isPlaying && !this\.sim\.isComplete\) \{\s*this\.scheduleLoop\(\);/s);
+  assert.match(mainJs, /needsAnimationLoop\(\)\s*\{\s*return \(this\.isPlaying && !this\.sim\.isComplete\) \|\| this\.isAutoSpinning;/s);
+  assert.match(mainJs, /if \(this\.needsAnimationLoop\(\)\) \{\s*this\.scheduleLoop\(\);/s);
 });
 
 test('#10 Gravner-Griffeath物理エンジンで全6プリセットと極端条件が破綻なく豊かに成長する', () => {
@@ -1336,4 +1337,146 @@ test('#34 第4回監査の修正8件（斜光ゴースト影防止・図鑑復�
   }
   assert.match(readme, /雲の旅/);
   assert.match(readme, /ダブルタップ/);
+});
+
+test('#35 「一期一会（おまかせ）」と「成長中の自動変化（固定／ランダム移動）」の役割分離が整っている', () => {
+  const html = fs.readFileSync(path.join(ROOT_DIR, 'index.html'), 'utf8');
+  const mainJs = fs.readFileSync(path.join(ROOT_DIR, 'src/main.js'), 'utf8');
+  const css = fs.readFileSync(path.join(ROOT_DIR, 'style.css'), 'utf8');
+
+  // 1. 「一期一会（おまかせ）」は1タップのアクションボタン（固定点灯なし）で、開始点＋wanderを同時開始すること
+  assert.match(html, /id="btn-random"[\s\S]*?一期一会（おまかせ）/);
+  assert.match(mainJs, /startSimulation\(\{\s*\.\.\.cond,\s*autoDriftMode:\s*'wander'\s*\},\s*'random'\)/);
+  assert.doesNotMatch(mainJs, /randomBtn\.classList\.toggle\('is-active'/);
+  assert.doesNotMatch(css, /\.btn-inline\.is-active/);
+
+  // 2. 自動変化バーのラベルと1行説明が明確に分離され、常時表示されること
+  assert.match(html, /成長中の自動変化（雲の旅）/);
+  assert.match(html, /<p id="auto-drift-desc" class="auto-drift-desc">[^<]+<\/p>/);
+  assert.equal(getAutoDriftMode('off').label, '固定');
+  assert.equal(getAutoDriftMode('wander').label, 'ランダム移動');
+
+  // 3. 一期一会由来の自動移動はプリセット選択等で固定へ戻り、手動選択したランダム移動は維持される構造であること
+  assert.match(mainJs, /this\.isAutoDriftFromRandom\s*=\s*false;/);
+  assert.match(
+    mainJs,
+    /clearTransientAutoDrift\(\)\s*\{\s*if\s*\(isCourseAutoDriftMode\(this\.autoDriftMode\)\s*\|\|\s*this\.isAutoDriftFromRandom\)/
+  );
+  assert.match(mainJs, /this\.activePresetId === 'random' \? '一期一会結晶' : '雲の旅結晶'/);
+});
+
+test('#36 光・回転鑑賞（背景固定の鋭利な回転・光ベクトル連動・セルキャッシュ・PNG角度スナップショット・UI設計）が機能する', () => {
+  // 1. 光リグ計算：0°は完全デフォルト、非ゼロで主光・環境反射が変化し仰角は安全範囲に収まる
+  const defRig = computeLightRig(0, 0);
+  assert.equal(defRig.isDefault, true);
+  const tiltedRig = computeLightRig(1.1, 2.5);
+  assert.equal(tiltedRig.isDefault, false);
+  assert.notEqual(tiltedRig.l1x, defRig.l1x);
+  assert.notEqual(tiltedRig.envKeyX, defRig.envKeyX);
+  assert.ok(tiltedRig.l1z > 0.15 && tiltedRig.l1z <= 1.0, '極端な仰角入力でも光Zが破綻しないこと');
+
+  // 2. レンダラーの回転・光連動・背景固定・セルバッファキャッシュ・高精細PNG角度反映
+  withMockCanvasDocument(() => {
+    const size = 220;
+    const sim = new SnowCrystalSimulation(112);
+    sim.reset({ temperature: -14.5, humidity: 76, seed: 14576 });
+    while (!sim.isComplete) sim.step(16);
+
+    const renderer = new SnowCrystalRenderer(globalThis.document.createElement('canvas'), size);
+    renderer.setTheme('prism');
+    renderer.renderFast(sim);
+    const baseData = new Uint8ClampedArray(renderer.imageData.data);
+
+    // 同じ条件で再描画時はセルバッファキャッシュが一致維持されること
+    const cachedHeightBuf = renderer.heightBuf;
+    renderer.setViewPose({ crystalAngle: 0.42, lightAzimuth: 0.95, lightElevation: 0.25 });
+    renderer.renderFast(sim);
+    assert.equal(renderer.heightBuf, cachedHeightBuf);
+    assert.equal(renderer.cellCacheStep, sim.stepCount);
+    const rotatedData = new Uint8ClampedArray(renderer.imageData.data);
+
+    // 四隅の斜光背景ピクセルは結晶を回しても1pxもズレず固定されていること
+    for (const [px, py] of [
+      [2, 2],
+      [size - 3, 2],
+      [2, size - 3],
+      [size - 3, size - 3],
+    ]) {
+      const ptr = (py * size + px) * 4;
+      assert.equal(rotatedData[ptr], baseData[ptr], `斜光背景の角(${px},${py})Rが固定であること`);
+      assert.equal(rotatedData[ptr + 1], baseData[ptr + 1], `斜光背景の角(${px},${py})Gが固定であること`);
+      assert.equal(rotatedData[ptr + 2], baseData[ptr + 2], `斜光背景の角(${px},${py})Bが固定であること`);
+    }
+
+    // 結晶領域のピクセルは回転・光の傾きで確実に変化すること
+    let changedCrystalPx = 0;
+    for (let i = 0; i < baseData.length; i += 4) {
+      if (
+        Math.abs(rotatedData[i] - baseData[i]) +
+          Math.abs(rotatedData[i + 1] - baseData[i + 1]) +
+          Math.abs(rotatedData[i + 2] - baseData[i + 2]) >
+        12
+      ) {
+        changedCrystalPx++;
+      }
+    }
+    assert.ok(changedCrystalPx > 500, `回転・光傾斜で結晶の輝きが十分変化すること (${changedCrystalPx}px)`);
+
+    // 0°リセットで元の描画と完全一致に戻ること
+    renderer.resetViewPose();
+    renderer.renderFast(sim);
+    let resetDiff = 0;
+    for (let i = 0; i < baseData.length; i += 4) {
+      if (
+        renderer.imageData.data[i] !== baseData[i] ||
+        renderer.imageData.data[i + 1] !== baseData[i + 1] ||
+        renderer.imageData.data[i + 2] !== baseData[i + 2]
+      ) {
+        resetDiff++;
+      }
+    }
+    assert.equal(resetDiff, 0, '0°リセットで初期描画と完全一致に戻ること');
+
+    // renderToImageData が指定スナップショット角度を正しく反映すること
+    const expSize = 220;
+    const expDefault = { data: new Uint8ClampedArray(expSize * expSize * 4) };
+    const expRotated = { data: new Uint8ClampedArray(expSize * expSize * 4) };
+    renderer.renderToImageData(sim, expDefault, expSize, {
+      crystalAngle: 0,
+      lightAzimuth: 0,
+      lightElevation: 0,
+    });
+    renderer.renderToImageData(sim, expRotated, expSize, {
+      crystalAngle: 0.42,
+      lightAzimuth: 0.95,
+      lightElevation: 0.25,
+    });
+    let expDiff = 0;
+    for (let i = 0; i < expDefault.data.length; i += 4) {
+      if (
+        Math.abs(expRotated.data[i] - expDefault.data[i]) +
+          Math.abs(expRotated.data[i + 1] - expDefault.data[i + 1]) +
+          Math.abs(expRotated.data[i + 2] - expDefault.data[i + 2]) >
+        12
+      ) {
+        expDiff++;
+      }
+    }
+    assert.ok(expDiff > 500, `高精細PNG書き出しでも指定角度が反映されること (${expDiff}px)`);
+  });
+
+  // 3. HTML / CSS / main.js のUI・スクロール両立・排他制御・例外処理・PNGスナップショット
+  const html = fs.readFileSync(path.join(ROOT_DIR, 'index.html'), 'utf8');
+  const css = fs.readFileSync(path.join(ROOT_DIR, 'style.css'), 'utf8');
+  const mainJs = fs.readFileSync(path.join(ROOT_DIR, 'src/main.js'), 'utf8');
+
+  assert.match(html, /id="btn-auto-spin"/);
+  assert.match(html, /id="btn-tilt-sensor"[\s\S]*?hidden/);
+  assert.match(css, /#crystal-canvas\s*\{[^}]*touch-action:\s*pan-y;/s);
+  assert.match(css, /body\.focus-mode\s+#crystal-canvas\s*\{[^}]*touch-action:\s*none;/s);
+  assert.match(css, /body\.focus-mode\s+\.light-bar\s*\{[^}]*position:\s*absolute;/s);
+  assert.match(mainJs, /function isTiltSensorSupported\(\)/);
+  assert.match(mainJs, /const exportPose = this\.renderer\.getViewPose\(\);/);
+  assert.match(mainJs, /exportHighResPngBlob\(this\.sim,\s*1400,\s*exportPose\)/);
+  assert.match(mainJs, /document\.addEventListener\('visibilitychange'/);
 });

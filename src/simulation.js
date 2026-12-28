@@ -1,4 +1,4 @@
-import { getAutoDriftMode } from './presets.js?v=20261228-19';
+import { getAutoDriftMode } from './presets.js?v=20261228-21';
 
 const SQRT3_HALF = Math.sqrt(3) / 2;
 const TEMP_MIN = -25;

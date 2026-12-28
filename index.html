@@ -4,7 +4,7 @@
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <title>Snow Crystal Atelier｜雪の結晶シミュレーター</title>
-    <link rel="stylesheet" href="./style.css?v=20261228-19" />
+    <link rel="stylesheet" href="./style.css?v=20261228-21" />
   </head>
   <body>
     <div class="app-shell">
@@ -49,8 +49,33 @@
                 id="crystal-canvas"
                 width="600"
                 height="600"
-                aria-label="リアルタイムに成長する雪の結晶"
+                aria-label="リアルタイムに成長する雪の結晶（なぞって光と角度を操作、ダブルタップで戻す）"
               ></canvas>
+            </div>
+
+            <div class="light-bar" role="toolbar" aria-label="光と回転の鑑賞操作">
+              <div class="light-bar-actions">
+                <button
+                  id="btn-auto-spin"
+                  type="button"
+                  class="light-chip"
+                  aria-pressed="false"
+                  title="光と結晶をゆっくり自動回転します"
+                >
+                  きらめき回転
+                </button>
+                <button
+                  id="btn-tilt-sensor"
+                  type="button"
+                  class="light-chip"
+                  aria-pressed="false"
+                  hidden
+                  title="スマホの傾きに合わせて光と結晶を動かします"
+                >
+                  傾き連動
+                </button>
+              </div>
+              <span class="light-bar-hint">なぞって光・回転 · ダブルタップで0°に戻す</span>
             </div>
           </div>
 
@@ -93,8 +118,13 @@
           <section class="control-section diagram-section">
             <div class="section-head">
               <h2 class="section-title">雲の環境マップ</h2>
-              <button id="btn-random" type="button" class="btn-inline">
-                一期一会（ランダム）
+              <button
+                id="btn-random"
+                type="button"
+                class="btn-inline"
+                title="開始位置も成長中の変化もすべてランダムにおまかせで育てます"
+              >
+                一期一会（おまかせ）
               </button>
             </div>
 
@@ -105,9 +135,9 @@
               </p>
             </div>
 
-            <div class="auto-drift-bar" aria-label="成長に合わせたパラメーター自動変化">
+            <div class="auto-drift-bar" aria-label="成長中のパラメーター自動変化">
               <div class="auto-drift-head">
-                <span class="auto-drift-label">自動変化（雲の旅）</span>
+                <span class="auto-drift-label">成長中の自動変化（雲の旅）</span>
                 <button
                   id="auto-drift-status"
                   type="button"
@@ -125,7 +155,7 @@
                   aria-label="自動変化モード"
                 ></div>
               </div>
-              <p id="auto-drift-desc" class="auto-drift-desc" hidden></p>
+              <p id="auto-drift-desc" class="auto-drift-desc">今の条件に固定して育てます</p>
             </div>
 
             <p class="section-hint diagram-hint">
@@ -279,6 +309,6 @@
       <button id="toast-undo" type="button" class="toast-undo" hidden>元に戻す</button>
     </div>
 
-    <script type="module" src="./src/main.js?v=20261228-19"></script>
+    <script type="module" src="./src/main.js?v=20261228-21"></script>
   </body>
 </html>

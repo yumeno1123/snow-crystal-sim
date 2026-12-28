@@ -58,20 +58,20 @@ export const PRESETS = [
 export const AUTO_DRIFT_MODES = [
   {
     id: 'off',
-    label: 'オフ',
-    description: '条件を固定（手動操作のみで変化）',
+    label: '固定',
+    description: '今の条件に固定して育てます',
     waypoints: null,
   },
   {
     id: 'wander',
-    label: '雲まかせ',
-    description: '今の条件から出発し、成長に合わせてランダムに雲を旅する',
+    label: 'ランダム移動',
+    description: '今の位置から出発し、成長中にランダムに雲を旅します',
     waypoints: null,
   },
   {
     id: 'plate-to-dendrite',
     label: '六角核→樹枝',
-    description: '透明な六角板から育ち、後半で華やかな樹枝が伸びる',
+    description: '透明な六角板から育ち、後半で華やかな樹枝が伸びます',
     waypoints: [
       { progress: 0.0, temperature: -4.0, humidity: 42 },
       { progress: 0.34, temperature: -11.5, humidity: 56 },
@@ -82,7 +82,7 @@ export const AUTO_DRIFT_MODES = [
   {
     id: 'dendrite-to-plate',
     label: '樹枝→六角縁',
-    description: '鋭い星形の枝を伸ばしたあと、枝先に宝石のような六角板をまとう',
+    description: '鋭い星形の枝を伸ばしたあと、枝先に宝石のような六角板をまといます',
     waypoints: [
       { progress: 0.0, temperature: -15.0, humidity: 88 },
       { progress: 0.45, temperature: -14.5, humidity: 80 },
@@ -93,7 +93,7 @@ export const AUTO_DRIFT_MODES = [
   {
     id: 'cloud-descent',
     label: '寒気層めぐり',
-    description: '低温の複層星板から樹枝帯・細星帯へ、雲の層を下るように変化する',
+    description: '低温の複層星板から樹枝帯・細星帯へ、雲の層を下るように変化します',
     waypoints: [
       { progress: 0.0, temperature: -22.5, humidity: 60 },
       { progress: 0.38, temperature: -15.0, humidity: 84 },

@@ -8,17 +8,65 @@ import {
   describeHumidity,
   createRandomSeed,
   createRandomCondition,
-} from './presets.js?v=20261228-19';
-import { SnowCrystalSimulation } from './simulation.js?v=20261228-19';
-import { SnowCrystalRenderer } from './renderer.js?v=20261228-19';
-import { CrystalGallery, STORAGE_KEY, isSafeThumbnailUrl } from './gallery.js?v=20261228-19';
-import { ConditionDiagram } from './diagram.js?v=20261228-19';
+} from './presets.js?v=20261228-21';
+import { SnowCrystalSimulation } from './simulation.js?v=20261228-21';
+import { SnowCrystalRenderer, MAX_LIGHT_ELEVATION } from './renderer.js?v=20261228-21';
+import { CrystalGallery, STORAGE_KEY, isSafeThumbnailUrl } from './gallery.js?v=20261228-21';
+import { ConditionDiagram } from './diagram.js?v=20261228-21';
 
 const SPEED_STEPS = {
   slow: 4,
   normal: 12,
   fast: 28,
 };
+
+const DOUBLE_TAP_WINDOW_MS = 360;
+const DOUBLE_TAP_MAX_DIST = 28;
+const TILT_FALLBACK_TIMEOUT_MS = 1800;
+const TILT_UNAVAILABLE_MSG =
+  'この環境では傾きセンサーを使えません（なぞり操作やきらめき回転でお楽しみください）';
+
+const DRAG_SENSITIVITY = {
+  thresholdPx: 4,
+  crystal: 0.0085,
+  lightAzimuth: 0.015,
+  lightElevation: 0.0075,
+};
+
+const AUTO_SPIN = {
+  crystalRadPerSec: 0.24,
+  lightRadPerSec: 0.62,
+  elevationFreq: 0.55,
+  elevationAmp: 0.28,
+};
+
+const TILT_CONFIG = {
+  maxDeg: 45,
+  azimuthRange: 1.45,
+  elevationRange: 0.48,
+  crystalRange: 0.42,
+  smoothing: 0.28,
+  minRenderDelta: 0.0025,
+};
+
+function clamp(v, min, max) {
+  return v < min ? min : v > max ? max : v;
+}
+
+function syncToggleButton(btn, active) {
+  if (!btn) return;
+  btn.classList.toggle('is-active', active);
+  btn.setAttribute('aria-pressed', active ? 'true' : 'false');
+}
+
+function isTiltSensorSupported() {
+  if (typeof window === 'undefined' || !('DeviceOrientationEvent' in window)) return false;
+  const hasPermissionApi =
+    typeof window.DeviceOrientationEvent?.requestPermission === 'function';
+  const isCoarsePointer =
+    typeof window.matchMedia === 'function' && window.matchMedia('(pointer: coarse)').matches;
+  return hasPermissionApi || isCoarsePointer;
+}
 
 function syncToggleGroup(buttons, activeValue, dataKey) {
   for (const btn of buttons) {
@@ -39,13 +87,27 @@ class SnowCrystalApp {
     this.speedKey = 'normal';
     this.activePresetId = PRESETS[0].id;
     this.autoDriftMode = 'off';
+    this.isAutoDriftFromRandom = false;
     this.activeThemeId = BACKDROP_THEMES[0].id;
     this.isFocusMode = false;
     this.isExporting = false;
     this.pendingConditions = null;
     this.rafId = null;
+    this.poseRenderRafId = null;
     this.toastTimer = null;
     this.lastDeleted = null;
+
+    this.isAutoSpinning = false;
+    this.isTiltEnabled = false;
+    this.isRequestingTilt = false;
+    this.tiltOrigin = null;
+    this.tiltReceived = false;
+    this.tiltTimeoutId = null;
+    this.lastSpinTime = null;
+    this.spinPhase = 0;
+    this.canvasDrag = null;
+    this.lastCanvasTap = null;
+    this.boundHandleDeviceOrientation = (e) => this.handleDeviceOrientation(e);
 
     this.bindElements();
     this.diagram = new ConditionDiagram(this.els.diagramContainer, {
@@ -59,6 +121,7 @@ class SnowCrystalApp {
     this.renderThemeButtons();
     this.applyPreset(PRESETS[0], false);
     this.bindEvents();
+    this.updateLightControlsUI();
     this.renderGallery();
     this.resizeCanvas();
     this.updateDriftScrollCue();
@@ -85,6 +148,8 @@ class SnowCrystalApp {
       focusSaveBtn: document.getElementById('focus-btn-save'),
       focusPngBtn: document.getElementById('focus-btn-png'),
       focusExitBtn: document.getElementById('focus-btn-exit'),
+      autoSpinBtn: document.getElementById('btn-auto-spin'),
+      tiltSensorBtn: document.getElementById('btn-tilt-sensor'),
       presetList: document.getElementById('preset-list'),
       presetDescription: document.getElementById('preset-description'),
       randomBtn: document.getElementById('btn-random'),
@@ -190,6 +255,15 @@ class SnowCrystalApp {
     this.els.focusModeBtn.addEventListener('click', () => this.setFocusMode(true));
     this.els.focusExitBtn.addEventListener('click', () => this.setFocusMode(false));
 
+    if (this.els.autoSpinBtn) {
+      this.els.autoSpinBtn.addEventListener('click', () => this.toggleAutoSpin());
+    }
+    if (this.els.tiltSensorBtn) {
+      this.els.tiltSensorBtn.hidden = !isTiltSensorSupported();
+      this.els.tiltSensorBtn.addEventListener('click', () => this.toggleTiltSensor());
+    }
+    this.bindCanvasLightEvents();
+
     if (this.els.autoDriftStatus) {
       this.els.autoDriftStatus.addEventListener('click', () => this.resumeAutoDrift());
     }
@@ -201,12 +275,12 @@ class SnowCrystalApp {
 
     this.els.randomBtn.addEventListener('click', () => {
       if (this.isExporting) return;
-      this.clearCourseAutoDriftIfActive();
+      const keepManualWander = this.autoDriftMode === 'wander' && !this.isAutoDriftFromRandom;
+      this.isAutoDriftFromRandom = !keepManualWander;
       const cond = createRandomCondition();
-      if (!this.startSimulation({ ...cond, autoDriftMode: this.autoDriftMode }, 'random')) return;
-      const modeNote = this.autoDriftMode === 'wander' ? '・雲まかせ' : '';
+      if (!this.startSimulation({ ...cond, autoDriftMode: 'wander' }, 'random')) return;
       this.showToast(
-        `一期一会の結晶を生成しました（${cond.temperature.toFixed(1)}℃ / ${cond.humidity}%${modeNote}）`
+        `一期一会の旅を開始しました（${cond.temperature.toFixed(1)}℃ / ${cond.humidity}% からランダム移動）`
       );
     });
 
@@ -253,6 +327,24 @@ class SnowCrystalApp {
     window.addEventListener('resize', () => {
       this.resizeCanvas();
       this.updateDriftScrollCue();
+    });
+
+    window.addEventListener('blur', () => {
+      this.cancelCanvasDrag();
+    });
+
+    document.addEventListener('visibilitychange', () => {
+      if (document.hidden) {
+        this.cancelCanvasDrag();
+        this.stopLoop();
+        this.cancelPoseRender();
+        this.lastSpinTime = null;
+      } else {
+        this.lastSpinTime = null;
+        if (this.needsAnimationLoop()) {
+          this.scheduleLoop();
+        }
+      }
     });
 
     window.addEventListener('keydown', (e) => {
@@ -332,9 +424,10 @@ class SnowCrystalApp {
     this.updateStatusUI();
   }
 
-  clearCourseAutoDriftIfActive() {
-    if (isCourseAutoDriftMode(this.autoDriftMode)) {
+  clearTransientAutoDrift() {
+    if (isCourseAutoDriftMode(this.autoDriftMode) || this.isAutoDriftFromRandom) {
       this.autoDriftMode = 'off';
+      this.isAutoDriftFromRandom = false;
     }
   }
 
@@ -367,13 +460,14 @@ class SnowCrystalApp {
     if (this.isExporting) return;
     const mode = getAutoDriftMode(modeId);
     this.autoDriftMode = mode.id;
+    this.isAutoDriftFromRandom = false;
 
     if (mode.id === 'off') {
       this.sim.setAutoDriftMode('off');
       this.updateAutoDriftUI();
       this.syncDiagram();
       this.updateStatusUI();
-      this.showToast('自動変化をオフにしました');
+      this.showToast('条件を固定にしました');
       return;
     }
 
@@ -396,7 +490,7 @@ class SnowCrystalApp {
         this.updateStatusUI();
       }
       if (started) {
-        this.showToast('「雲まかせ」で自動変化を開始しました');
+        this.showToast('今の位置から「ランダム移動」を開始しました');
       }
       return;
     }
@@ -414,7 +508,7 @@ class SnowCrystalApp {
     const mode = getAutoDriftMode(this.autoDriftMode);
     if (mode.id === 'wander') {
       if (this.startWanderSimulation(this.sim.temperature, this.sim.humidity)) {
-        this.showToast('「雲まかせ」で自動変化を再開しました');
+        this.showToast('「ランダム移動」を再開しました');
       }
       return;
     }
@@ -436,6 +530,9 @@ class SnowCrystalApp {
     if (typeof conditions?.autoDriftMode === 'string') {
       this.autoDriftMode = getAutoDriftMode(conditions.autoDriftMode).id;
     }
+    if (this.autoDriftMode !== 'wander') {
+      this.isAutoDriftFromRandom = false;
+    }
     if (presetId !== null) {
       this.activePresetId = presetId;
     }
@@ -455,7 +552,7 @@ class SnowCrystalApp {
 
   applyPreset(preset, notify = true) {
     if (this.isExporting) return;
-    this.clearCourseAutoDriftIfActive();
+    this.clearTransientAutoDrift();
     const started = this.startSimulation(
       {
         temperature: preset.temperature,
@@ -466,14 +563,14 @@ class SnowCrystalApp {
       preset.id
     );
     if (started && notify) {
-      const modeNote = this.autoDriftMode === 'wander' ? '（雲まかせ）' : '';
+      const modeNote = this.autoDriftMode === 'wander' ? '（ランダム移動）' : '';
       this.showToast(`「${preset.name}」の条件で成長を開始しました${modeNote}`);
     }
   }
 
   restartAtCondition(cond) {
     if (this.isExporting) return;
-    this.clearCourseAutoDriftIfActive();
+    this.clearTransientAutoDrift();
     const temperature =
       typeof cond?.temperature === 'number' ? cond.temperature : this.sim.temperature;
     const humidity =
@@ -492,7 +589,7 @@ class SnowCrystalApp {
       matchedPreset ? matchedPreset.id : 'custom'
     );
     if (started) {
-      const modeNote = this.autoDriftMode === 'wander' ? '・雲まかせ' : '';
+      const modeNote = this.autoDriftMode === 'wander' ? '・ランダム移動' : '';
       this.showToast(
         `${temperature.toFixed(1)}℃ / 水蒸気 ${humidity}% から新しく成長を開始しました${modeNote}`
       );
@@ -514,7 +611,7 @@ class SnowCrystalApp {
     const hasPending = this.pendingConditions !== null;
 
     if (hasPending) {
-      this.clearCourseAutoDriftIfActive();
+      this.clearTransientAutoDrift();
       this.startSimulation(
         {
           temperature: this.pendingConditions.temperature,
@@ -557,12 +654,304 @@ class SnowCrystalApp {
       return;
     }
     this.isPlaying = !this.isPlaying;
-    if (this.isPlaying) {
+    if (this.needsAnimationLoop()) {
       this.scheduleLoop();
     } else {
       this.stopLoop();
     }
     this.updateStatusUI();
+  }
+
+  bindCanvasLightEvents() {
+    const canvas = this.canvas;
+    if (!canvas) return;
+
+    canvas.addEventListener('pointerdown', (e) => {
+      if (this.isExporting) return;
+      if (e.pointerType === 'mouse' && e.button !== 0) return;
+      if (this.canvasDrag !== null) return;
+
+      this.canvasDrag = {
+        pointerId: e.pointerId,
+        startX: e.clientX,
+        startY: e.clientY,
+        lastX: e.clientX,
+        lastY: e.clientY,
+        moved: false,
+      };
+      if (typeof canvas.setPointerCapture === 'function') {
+        try {
+          canvas.setPointerCapture(e.pointerId);
+        } catch {
+          // テスト環境・非対応環境では無視
+        }
+      }
+    });
+
+    canvas.addEventListener('pointermove', (e) => {
+      const drag = this.canvasDrag;
+      if (!drag || drag.pointerId !== e.pointerId || this.isExporting) return;
+
+      const dx = e.clientX - drag.lastX;
+      const dy = e.clientY - drag.lastY;
+      drag.lastX = e.clientX;
+      drag.lastY = e.clientY;
+
+      if (!drag.moved) {
+        if (Math.hypot(e.clientX - drag.startX, e.clientY - drag.startY) < DRAG_SENSITIVITY.thresholdPx) {
+          return;
+        }
+        drag.moved = true;
+        canvas.classList.add('is-dragging');
+        this.interruptAutoViewForManualDrag();
+      }
+
+      const pose = this.renderer.getViewPose();
+      this.renderer.setViewPose({
+        crystalAngle: pose.crystalAngle + dx * DRAG_SENSITIVITY.crystal,
+        lightAzimuth: pose.lightAzimuth + dx * DRAG_SENSITIVITY.lightAzimuth,
+        lightElevation: clamp(
+          pose.lightElevation - dy * DRAG_SENSITIVITY.lightElevation,
+          -MAX_LIGHT_ELEVATION,
+          MAX_LIGHT_ELEVATION
+        ),
+      });
+      this.requestPoseRender();
+    });
+
+    const finishDrag = (e, allowTap) => {
+      const drag = this.canvasDrag;
+      if (!drag || (e.pointerId !== undefined && drag.pointerId !== e.pointerId)) return;
+
+      const wasMoved = drag.moved;
+      this.cancelCanvasDrag();
+
+      if (!allowTap || wasMoved || this.isExporting) return;
+
+      const now = Date.now();
+      const prev = this.lastCanvasTap;
+      if (
+        prev &&
+        now - prev.time <= DOUBLE_TAP_WINDOW_MS &&
+        Math.hypot(e.clientX - prev.x, e.clientY - prev.y) <= DOUBLE_TAP_MAX_DIST
+      ) {
+        this.lastCanvasTap = null;
+        this.handleCanvasDoubleTap();
+      } else {
+        this.lastCanvasTap = { time: now, x: e.clientX, y: e.clientY };
+      }
+    };
+
+    canvas.addEventListener('pointerup', (e) => finishDrag(e, true));
+    canvas.addEventListener('pointercancel', (e) => finishDrag(e, false));
+    canvas.addEventListener('lostpointercapture', () => this.cancelCanvasDrag());
+  }
+
+  cancelCanvasDrag() {
+    if (!this.canvasDrag) return;
+    const { pointerId } = this.canvasDrag;
+    this.canvasDrag = null;
+    if (!this.canvas) return;
+    this.canvas.classList.remove('is-dragging');
+    if (typeof this.canvas.releasePointerCapture !== 'function') return;
+    try {
+      if (!this.canvas.hasPointerCapture || this.canvas.hasPointerCapture(pointerId)) {
+        this.canvas.releasePointerCapture(pointerId);
+      }
+    } catch {
+      // 既に解放済みなら無視
+    }
+  }
+
+  stopAutoSpin() {
+    this.isAutoSpinning = false;
+    this.lastSpinTime = null;
+    if (!this.needsAnimationLoop()) {
+      this.stopLoop();
+    }
+  }
+
+  interruptAutoViewForManualDrag() {
+    const hadAutoSpin = this.isAutoSpinning;
+    const hadTilt = this.isTiltEnabled;
+    if (hadAutoSpin) this.stopAutoSpin();
+    if (hadTilt) this.disableTiltSensor(false);
+    if (hadAutoSpin || hadTilt) {
+      this.updateLightControlsUI();
+    }
+  }
+
+  handleCanvasDoubleTap() {
+    this.renderer.resetViewPose();
+    this.spinPhase = 0;
+    this.requestPoseRender();
+    if (this.isTiltEnabled) {
+      this.tiltOrigin = null;
+      this.showToast('今の持ち方を基準（0°）に合わせました');
+      return;
+    }
+    this.showToast('光と結晶の角度を標準（0°）に戻しました');
+  }
+
+  toggleAutoSpin() {
+    if (this.isExporting) return;
+    if (this.isAutoSpinning) {
+      this.stopAutoSpin();
+      this.updateLightControlsUI();
+      this.showToast('きらめき回転を止めました');
+      return;
+    }
+
+    if (this.isTiltEnabled) {
+      this.disableTiltSensor(false);
+    }
+    this.isAutoSpinning = true;
+    this.lastSpinTime = null;
+    this.updateLightControlsUI();
+    this.scheduleLoop();
+    this.showToast('きらめき回転をオンにしました');
+  }
+
+  async toggleTiltSensor() {
+    if (this.isExporting || this.isRequestingTilt) return;
+    if (this.isTiltEnabled) {
+      this.disableTiltSensor(true);
+      return;
+    }
+
+    if (!isTiltSensorSupported()) {
+      this.showToast(TILT_UNAVAILABLE_MSG);
+      return;
+    }
+
+    if (typeof window.DeviceOrientationEvent?.requestPermission === 'function') {
+      this.isRequestingTilt = true;
+      try {
+        const permission = await window.DeviceOrientationEvent.requestPermission();
+        if (permission !== 'granted') {
+          this.showToast('傾きセンサーの許可が得られませんでした（なぞり操作やきらめき回転でお楽しみください）');
+          return;
+        }
+      } catch {
+        this.showToast(TILT_UNAVAILABLE_MSG);
+        return;
+      } finally {
+        this.isRequestingTilt = false;
+      }
+    }
+
+    if (this.isExporting) return;
+    if (this.isAutoSpinning) this.stopAutoSpin();
+
+    this.isTiltEnabled = true;
+    this.tiltOrigin = null;
+    this.tiltReceived = false;
+    window.addEventListener('deviceorientation', this.boundHandleDeviceOrientation, {
+      passive: true,
+    });
+    this.clearTiltTimeout();
+    this.tiltTimeoutId = window.setTimeout(() => {
+      this.tiltTimeoutId = null;
+      if (this.isTiltEnabled && !this.tiltReceived) {
+        this.disableTiltSensor(false);
+        this.showToast(TILT_UNAVAILABLE_MSG);
+      }
+    }, TILT_FALLBACK_TIMEOUT_MS);
+
+    this.updateLightControlsUI();
+    this.showToast('傾き連動をオンにしました（ダブルタップで基準リセット）');
+  }
+
+  clearTiltTimeout() {
+    if (this.tiltTimeoutId !== null) {
+      window.clearTimeout(this.tiltTimeoutId);
+      this.tiltTimeoutId = null;
+    }
+  }
+
+  disableTiltSensor(notify = false) {
+    this.clearTiltTimeout();
+    window.removeEventListener('deviceorientation', this.boundHandleDeviceOrientation);
+    this.isTiltEnabled = false;
+    this.tiltOrigin = null;
+    this.tiltReceived = false;
+    this.updateLightControlsUI();
+    if (notify) {
+      this.showToast('傾き連動をオフにしました');
+    }
+  }
+
+  handleDeviceOrientation(e) {
+    if (!this.isTiltEnabled || this.isExporting || document.hidden) return;
+    const beta = e.beta;
+    const gamma = e.gamma;
+    if (typeof beta !== 'number' || typeof gamma !== 'number' || !Number.isFinite(beta) || !Number.isFinite(gamma)) {
+      return;
+    }
+
+    if (!this.tiltReceived) {
+      this.tiltReceived = true;
+      this.clearTiltTimeout();
+    }
+
+    if (!this.tiltOrigin) {
+      this.tiltOrigin = { beta, gamma };
+      return;
+    }
+
+    const normGamma = clamp(gamma - this.tiltOrigin.gamma, -TILT_CONFIG.maxDeg, TILT_CONFIG.maxDeg) / TILT_CONFIG.maxDeg;
+    const normBeta = clamp(beta - this.tiltOrigin.beta, -TILT_CONFIG.maxDeg, TILT_CONFIG.maxDeg) / TILT_CONFIG.maxDeg;
+    const targetAzimuth = normGamma * TILT_CONFIG.azimuthRange;
+    const targetElevation = clamp(
+      -normBeta * TILT_CONFIG.elevationRange,
+      -MAX_LIGHT_ELEVATION,
+      MAX_LIGHT_ELEVATION
+    );
+    const targetCrystal = normGamma * TILT_CONFIG.crystalRange;
+
+    const current = this.renderer.getViewPose();
+    const s = TILT_CONFIG.smoothing;
+    const nextCrystal = current.crystalAngle + (targetCrystal - current.crystalAngle) * s;
+    const nextAzimuth = current.lightAzimuth + (targetAzimuth - current.lightAzimuth) * s;
+    const nextElevation = current.lightElevation + (targetElevation - current.lightElevation) * s;
+
+    const delta =
+      Math.abs(nextCrystal - current.crystalAngle) +
+      Math.abs(nextAzimuth - current.lightAzimuth) +
+      Math.abs(nextElevation - current.lightElevation);
+    if (delta < TILT_CONFIG.minRenderDelta) return;
+
+    this.renderer.setViewPose({
+      crystalAngle: nextCrystal,
+      lightAzimuth: nextAzimuth,
+      lightElevation: nextElevation,
+    });
+    this.requestPoseRender();
+  }
+
+  updateLightControlsUI() {
+    syncToggleButton(this.els.autoSpinBtn, this.isAutoSpinning);
+    syncToggleButton(this.els.tiltSensorBtn, this.isTiltEnabled);
+  }
+
+  cancelPoseRender() {
+    if (this.poseRenderRafId !== null) {
+      window.cancelAnimationFrame(this.poseRenderRafId);
+      this.poseRenderRafId = null;
+    }
+  }
+
+  requestPoseRender() {
+    if (this.rafId !== null || this.poseRenderRafId !== null || this.isExporting) return;
+    this.poseRenderRafId = window.requestAnimationFrame(() => {
+      this.poseRenderRafId = null;
+      if (this.isExporting || document.hidden) return;
+      this.renderer.render(this.sim);
+    });
+  }
+
+  needsAnimationLoop() {
+    return (this.isPlaying && !this.sim.isComplete) || this.isAutoSpinning;
   }
 
   setTheme(themeId) {
@@ -579,6 +968,7 @@ class SnowCrystalApp {
 
   setFocusMode(enabled) {
     this.isFocusMode = enabled;
+    this.cancelCanvasDrag();
     if (enabled && this.diagram) {
       this.diagram.cancelDrag();
     }
@@ -632,9 +1022,8 @@ class SnowCrystalApp {
     );
     if (this.els.autoDriftDesc) {
       const mode = getAutoDriftMode(this.autoDriftMode);
-      const isActive = mode.id !== 'off';
-      this.els.autoDriftDesc.hidden = !isActive;
-      if (isActive) this.els.autoDriftDesc.textContent = mode.description;
+      this.els.autoDriftDesc.hidden = false;
+      this.els.autoDriftDesc.textContent = mode.description;
     }
     const statusBtn = this.els.autoDriftStatus;
     if (!statusBtn) return;
@@ -669,7 +1058,6 @@ class SnowCrystalApp {
       this.activePresetId,
       'presetId'
     );
-    this.els.randomBtn.classList.toggle('is-active', this.activePresetId === 'random');
     if (this.els.presetDescription) {
       const matched = PRESETS.find((p) => p.id === this.activePresetId);
       this.els.presetDescription.hidden = !matched;
@@ -717,7 +1105,9 @@ class SnowCrystalApp {
       !this.sim.isAutoDriftSuspended &&
       this.sim.replayQueue.length === 0
     ) {
-      if (this.sim.autoDriftMode === 'wander') return '雲まかせ結晶';
+      if (this.sim.autoDriftMode === 'wander') {
+        return this.activePresetId === 'random' ? '一期一会結晶' : '雲の旅結晶';
+      }
       const driftMode = getAutoDriftMode(this.sim.autoDriftMode);
       if (driftMode.id !== 'off') return driftMode.label;
     }
@@ -774,14 +1164,17 @@ class SnowCrystalApp {
   exportPng() {
     if (this.isExporting) return;
     this.isExporting = true;
+    this.cancelCanvasDrag();
+    this.cancelPoseRender();
 
-    const wasPlaying = this.isPlaying;
     const exportMeta = {
       temperature: this.sim.temperature,
       humidity: this.sim.humidity,
       seed: this.sim.seed,
     };
+    const exportPose = this.renderer.getViewPose();
     this.stopLoop();
+    this.lastSpinTime = null;
 
     const exportButtons = [this.els.exportPngBtn, this.els.focusPngBtn];
     for (const btn of exportButtons) {
@@ -792,7 +1185,7 @@ class SnowCrystalApp {
     window.setTimeout(async () => {
       let objectUrl = null;
       try {
-        const result = await this.renderer.exportHighResPngBlob(this.sim, 1400);
+        const result = await this.renderer.exportHighResPngBlob(this.sim, 1400, exportPose);
         const link = document.createElement('a');
         const tempVal = exportMeta.temperature;
         const signPrefix = tempVal < 0 ? 'm' : '';
@@ -822,7 +1215,7 @@ class SnowCrystalApp {
           btn.disabled = false;
           btn.textContent = 'PNG保存';
         }
-        if (wasPlaying && this.isPlaying && !this.sim.isComplete) {
+        if (this.needsAnimationLoop()) {
           this.scheduleLoop();
         }
       }
@@ -940,37 +1333,61 @@ class SnowCrystalApp {
   }
 
   scheduleLoop() {
-    if (this.rafId !== null || !this.isPlaying || this.sim.isComplete) return;
-    this.rafId = window.requestAnimationFrame(() => {
+    if (this.rafId !== null || !this.needsAnimationLoop()) return;
+    this.rafId = window.requestAnimationFrame((now) => {
       this.rafId = null;
-      if (!this.isPlaying || this.sim.isComplete) return;
+      const shouldGrow = this.isPlaying && !this.sim.isComplete;
+      const shouldSpin = this.isAutoSpinning;
+      if (!shouldGrow && !shouldSpin) return;
 
-      const prevT = this.sim.temperature;
-      const prevH = this.sim.humidity;
-      const prevHistLen = this.sim.conditionHistory.length;
-      this.sim.step(SPEED_STEPS[this.speedKey]);
-      if (
-        this.sim.temperature !== prevT ||
-        this.sim.humidity !== prevH ||
-        this.sim.conditionHistory.length !== prevHistLen
-      ) {
+      if (shouldGrow) {
+        const prevT = this.sim.temperature;
+        const prevH = this.sim.humidity;
+        const prevHistLen = this.sim.conditionHistory.length;
+        this.sim.step(SPEED_STEPS[this.speedKey]);
         if (
-          this.activePresetId !== 'custom' &&
-          this.resolveMatchingPresetId(this.sim.temperature, this.sim.humidity) === 'custom'
+          this.sim.temperature !== prevT ||
+          this.sim.humidity !== prevH ||
+          this.sim.conditionHistory.length !== prevHistLen
         ) {
-          this.activePresetId = 'custom';
-          this.updateActivePresetUI();
+          if (
+            this.activePresetId !== 'custom' &&
+            this.resolveMatchingPresetId(this.sim.temperature, this.sim.humidity) === 'custom'
+          ) {
+            this.activePresetId = 'custom';
+            this.updateActivePresetUI();
+          }
+          this.syncSlidersFromSim();
+          this.syncDiagram();
         }
-        this.syncSlidersFromSim();
-        this.syncDiagram();
+        if (this.sim.isComplete) {
+          this.updateAutoDriftUI();
+        }
       }
-      if (this.sim.isComplete) {
-        this.updateAutoDriftUI();
-      }
-      this.renderer.render(this.sim);
-      this.updateStatusUI();
 
-      if (this.isPlaying && !this.sim.isComplete) {
+      if (shouldSpin) {
+        const dt =
+          this.lastSpinTime === null
+            ? 0.016
+            : Math.min(0.05, Math.max(0, (now - this.lastSpinTime) / 1000));
+        this.lastSpinTime = now;
+        this.spinPhase += dt;
+        const pose = this.renderer.getViewPose();
+        this.renderer.setViewPose({
+          crystalAngle: pose.crystalAngle + dt * AUTO_SPIN.crystalRadPerSec,
+          lightAzimuth: pose.lightAzimuth + dt * AUTO_SPIN.lightRadPerSec,
+          lightElevation: Math.sin(this.spinPhase * AUTO_SPIN.elevationFreq) * AUTO_SPIN.elevationAmp,
+        });
+      } else {
+        this.lastSpinTime = null;
+      }
+
+      this.renderer.render(this.sim);
+      if (shouldGrow) {
+        this.updateStatusUI();
+      }
+
+      if (this.needsAnimationLoop()) {
         this.scheduleLoop();
       }
     });
