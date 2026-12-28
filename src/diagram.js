@@ -486,6 +486,27 @@ export class ConditionDiagram {
     );
   }
 
+  clearPointerSession(pointerId = null) {
+    const session = this.pointerSession;
+    if (!session || (pointerId !== null && session.id !== pointerId)) return null;
+    this.pointerSession = null;
+    this.svg.classList.remove('is-dragging');
+    if (this.svg.releasePointerCapture) {
+      try {
+        this.svg.releasePointerCapture(session.id);
+      } catch {
+        // 既に解放済みの場合は無視
+      }
+    }
+    return session;
+  }
+
+  cancelDrag() {
+    if (this.clearPointerSession()) {
+      this.lastTap = null;
+    }
+  }
+
   bindEvents() {
     const startDrag = (e, fromHandle) => {
       if (e.button !== undefined && e.button !== 0) return;
@@ -525,17 +546,8 @@ export class ConditionDiagram {
     };
 
     const finishPointer = (e, cancelled) => {
-      const session = this.pointerSession;
-      if (!session || session.id !== e.pointerId) return;
-      this.pointerSession = null;
-      this.svg.classList.remove('is-dragging');
-      if (this.svg.releasePointerCapture) {
-        try {
-          this.svg.releasePointerCapture(e.pointerId);
-        } catch {
-          // 既に解放済みの場合は無視
-        }
-      }
+      const session = this.clearPointerSession(e.pointerId);
+      if (!session) return;
 
       if (cancelled || session.moved || session.restarted) {
         this.lastTap = null;
@@ -566,6 +578,13 @@ export class ConditionDiagram {
     });
     this.svg.addEventListener('pointerup', (e) => finishPointer(e, false));
     this.svg.addEventListener('pointercancel', (e) => finishPointer(e, true));
+    this.svg.addEventListener('lostpointercapture', (e) => finishPointer(e, true));
+
+    if (typeof window !== 'undefined' && typeof window.addEventListener === 'function') {
+      window.addEventListener('blur', () => this.cancelDrag());
+      window.addEventListener('pointerup', (e) => finishPointer(e, false));
+      window.addEventListener('pointercancel', (e) => finishPointer(e, true));
+    }
 
     for (const { node, preset } of this.presetNodes.values()) {
       node.addEventListener('click', (e) => {
@@ -585,6 +604,7 @@ export class ConditionDiagram {
     this.hitSurface.addEventListener('keydown', (e) => {
       if (e.key === 'Enter') {
         e.preventDefault();
+        if (e.repeat) return;
         this.triggerRestart({
           temperature: this.currentTemp,
           humidity: this.currentHumidity,

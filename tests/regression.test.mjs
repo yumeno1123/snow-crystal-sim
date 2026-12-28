@@ -6,7 +6,7 @@ import { fileURLToPath } from 'node:url';
 
 import { PRESETS } from '../src/presets.js';
 import { SnowCrystalSimulation } from '../src/simulation.js';
-import { CrystalGallery, STORAGE_KEY } from '../src/gallery.js';
+import { CrystalGallery, STORAGE_KEY, isSafeThumbnailUrl } from '../src/gallery.js';
 import {
   ConditionDiagram,
   PLOT_BOX,
@@ -38,10 +38,52 @@ function createStorageMock({ failOnSet = false } = {}) {
   };
 }
 
-test('#1 横長画面でも結晶フレームが正方形を維持するCSS制約がある', () => {
+function createMockSvgElement(tag) {
+  const attrs = new Map();
+  const listeners = new Map();
+  const classes = new Set();
+  return {
+    tagName: tag,
+    children: [],
+    textContent: '',
+    classList: {
+      add: (...names) => names.forEach((n) => classes.add(n)),
+      remove: (...names) => names.forEach((n) => classes.delete(n)),
+      toggle: (n, force) => (force ? classes.add(n) : classes.delete(n)),
+      contains: (n) => classes.has(n),
+    },
+    setAttribute: (k, v) => attrs.set(k, String(v)),
+    getAttribute: (k) => attrs.get(k),
+    appendChild(child) {
+      this.children.push(child);
+      return child;
+    },
+    addEventListener(type, fn) {
+      if (!listeners.has(type)) listeners.set(type, []);
+      listeners.get(type).push(fn);
+    },
+    dispatch(type, event) {
+      for (const fn of listeners.get(type) || []) fn(event);
+    },
+    getBoundingClientRect: () => ({ left: 0, top: 0, width: 360, height: 228 }),
+  };
+}
+
+test('#1 横長画面・低画面高でも結晶フレームが正方形と収まりを維持するCSS制約がある', () => {
   const css = fs.readFileSync(path.join(ROOT_DIR, 'style.css'), 'utf8');
   assert.match(css, /\.canvas-frame\s*\{[^}]*width:\s*min\(100%,\s*70vh\)/s);
-  assert.match(css, /body\.focus-mode\s+\.canvas-frame\s*\{[^}]*width:\s*min\(100%,\s*80vh\)/s);
+  assert.match(
+    css,
+    /body\.focus-mode\s+\.canvas-frame\s*\{[^}]*width:\s*min\(100%,\s*80vh,\s*calc\(100vh - 156px\)\)/s
+  );
+  assert.match(
+    css,
+    /body\.focus-mode\s+\.canvas-frame\s*\{[^}]*width:\s*min\(100%,\s*80vh,\s*calc\(100dvh - 156px\)\)/s
+  );
+  assert.match(
+    css,
+    /@media\s*\(max-width:\s*560px\)\s*\{[^}]*body\.focus-mode\s+\.canvas-frame\s*\{[^}]*calc\(100dvh - 204px\)/s
+  );
 });
 
 test('#2a 開始直後（10ステップ以内）の条件変更は初期条件にも反映される', () => {
@@ -483,43 +525,11 @@ test('#19 スマホ表示で結晶プレビューと環境マップが隣接配�
 });
 
 test('#20 環境マップのダブルタップ再生成が誤爆防止・ハンドル維持・Enter対応つきで動作する', () => {
-  function createMockEl(tag) {
-    const attrs = new Map();
-    const listeners = new Map();
-    const classes = new Set();
-    return {
-      tag,
-      children: [],
-      textContent: '',
-      classList: {
-        add: (c) => classes.add(c),
-        remove: (c) => classes.delete(c),
-        contains: (c) => classes.has(c),
-        toggle: (c, force) => (force ? classes.add(c) : classes.delete(c)),
-      },
-      setAttribute: (k, v) => attrs.set(k, String(v)),
-      getAttribute: (k) => attrs.get(k),
-      appendChild(child) {
-        this.children.push(child);
-        return child;
-      },
-      addEventListener(type, fn) {
-        if (!listeners.has(type)) listeners.set(type, []);
-        listeners.get(type).push(fn);
-      },
-      dispatch(type, event) {
-        const list = listeners.get(type) || [];
-        for (const fn of list) fn(event);
-      },
-      getBoundingClientRect: () => ({ left: 0, top: 0, width: 360, height: 228 }),
-    };
-  }
-
   const prevDoc = globalThis.document;
-  globalThis.document = { createElementNS: (_ns, tag) => createMockEl(tag) };
+  globalThis.document = { createElementNS: (_ns, tag) => createMockSvgElement(tag) };
 
   try {
-    const container = createMockEl('div');
+    const container = createMockSvgElement('div');
     const changes = [];
     const restarts = [];
     const diagram = new ConditionDiagram(container, {
@@ -652,4 +662,212 @@ test('#20 環境マップのダブルタップ再生成が誤爆防止・ハン�
   } finally {
     globalThis.document = prevDoc;
   }
+});
+
+test('#21 全モジュール・CSSのキャッシュ更新番号が統一されHTML初期表示も既定プリセットと一致する', () => {
+  const html = fs.readFileSync(path.join(ROOT_DIR, 'index.html'), 'utf8');
+  const cssVer = html.match(/href="\.\/style\.css\?v=([^"]+)"/)?.[1];
+  const mainVer = html.match(/src="\.\/src\/main\.js\?v=([^"]+)"/)?.[1];
+  assert.ok(cssVer && mainVer, 'index.htmlにstyle.cssとmain.jsの?v=があること');
+  assert.equal(cssVer, mainVer, 'style.cssとmain.jsの?v=が一致すること');
+
+  const srcDir = path.join(ROOT_DIR, 'src');
+  const jsFiles = fs.readdirSync(srcDir).filter((f) => f.endsWith('.js'));
+  for (const file of jsFiles) {
+    const code = fs.readFileSync(path.join(srcDir, file), 'utf8');
+    const imports = [...code.matchAll(/from\s+['"](\.[^'"]+)['"]/g)].map((m) => m[1]);
+    for (const spec of imports) {
+      const m = spec.match(/\.js\?v=([^'"]+)$/);
+      assert.ok(m, `${file}の内部import(${spec})に?v=が付いていること`);
+      assert.equal(m[1], mainVer, `${file}の${spec}が統一バージョン(${mainVer})と一致すること`);
+    }
+  }
+
+  // index.htmlの初期テキスト表示がPRESETS[0]と一致すること
+  const def = PRESETS[0];
+  const expectedReadout = `${def.temperature.toFixed(1)}℃ / 水蒸気 ${def.humidity}%`;
+  assert.ok(
+    html.includes(`>${expectedReadout}<`),
+    `index.htmlの初期表示が ${expectedReadout} と一致すること`
+  );
+});
+
+test('#22 lockInitial時は開始直後の連続ドラッグでも0%へ巻き戻らず図鑑リプレイと完全一致する', () => {
+  const original = new SnowCrystalSimulation(112);
+  original.reset({ temperature: -5.0, humidity: 45, seed: 5045, lockInitial: true });
+
+  // 「ゆっくり」（4ステップ/フレーム）でのダブルタップ即ドラッグを再現
+  original.setConditions({ temperature: -7.0, humidity: 55 });
+  original.step(4);
+  assert.equal(original.stepCount, 4);
+  original.setConditions({ temperature: -12.0, humidity: 75 });
+  original.step(4);
+  assert.equal(original.stepCount, 8);
+  original.setConditions({ temperature: -15.0, humidity: 86 });
+  original.step(4);
+  assert.equal(original.stepCount, 12);
+
+  assert.equal(original.initialTemperature, -5.0);
+  assert.equal(original.initialHumidity, 45);
+  assert.equal(original.wasModifiedMidGrowth, true);
+  assert.equal(original.conditionHistory.length, 3);
+
+  while (!original.isComplete) original.step(16);
+
+  const replayed = new SnowCrystalSimulation(112);
+  replayed.reset({
+    temperature: original.initialTemperature,
+    humidity: original.initialHumidity,
+    seed: original.seed,
+    conditionHistory: original.conditionHistory,
+  });
+  while (!replayed.isComplete) replayed.step(16);
+
+  assert.equal(replayed.stepCount, original.stepCount);
+  assert.equal(replayed.frozenCellCount, original.frozenCellCount);
+  assert.deepEqual(Array.from(replayed.mass), Array.from(original.mass));
+});
+
+test('#23 環境マップの割り込み（lostpointercapture/blur/cancelDrag）後も操作不能にならずEnter長押しも連打しない', () => {
+  const winListeners = new Map();
+  const prevDoc = globalThis.document;
+  const prevWin = globalThis.window;
+  globalThis.document = { createElementNS: (_ns, tag) => createMockSvgElement(tag) };
+  globalThis.window = {
+    addEventListener(type, fn) {
+      if (!winListeners.has(type)) winListeners.set(type, []);
+      winListeners.get(type).push(fn);
+    },
+    dispatch(type, event) {
+      for (const fn of winListeners.get(type) || []) fn(event);
+    },
+  };
+
+  try {
+    const container = createMockSvgElement('div');
+    const changes = [];
+    const restarts = [];
+    const diagram = new ConditionDiagram(container, {
+      presets: PRESETS,
+      onChange: (c) => {
+        changes.push(c);
+        diagram.update({ temperature: c.temperature, humidity: c.humidity });
+      },
+      onSelectPreset: () => {},
+      onRestartAt: (c) => restarts.push(c),
+    });
+
+    const p1 = conditionToDiagramPoint(-10, 70);
+    const p2 = conditionToDiagramPoint(-18, 50);
+
+    // 1. ドラッグ中にlostpointercaptureが起きたら解放され、新しいpointerIdのタッチが正常に効く
+    diagram.hitSurface.dispatch('pointerdown', {
+      button: 0,
+      pointerId: 101,
+      clientX: p1.x,
+      clientY: p1.y,
+      preventDefault() {},
+    });
+    assert.equal(diagram.svg.classList.contains('is-dragging'), true);
+    diagram.svg.dispatch('lostpointercapture', { pointerId: 101 });
+    assert.equal(diagram.svg.classList.contains('is-dragging'), false);
+    assert.equal(diagram.pointerSession, null);
+
+    const beforeNewTouch = changes.length;
+    diagram.hitSurface.dispatch('pointerdown', {
+      button: 0,
+      pointerId: 102,
+      clientX: p2.x,
+      clientY: p2.y,
+      preventDefault() {},
+    });
+    assert.equal(changes.length, beforeNewTouch + 1);
+
+    // 2. ドラッグ中にwindow blurが起きても確実に解除される
+    globalThis.window.dispatch('blur', {});
+    assert.equal(diagram.pointerSession, null);
+    assert.equal(diagram.svg.classList.contains('is-dragging'), false);
+
+    // 3. 枠外で指を離した場合（window側pointerup）でも確実に解除される
+    diagram.hitSurface.dispatch('pointerdown', {
+      button: 0,
+      pointerId: 103,
+      clientX: p1.x,
+      clientY: p1.y,
+      preventDefault() {},
+    });
+    assert.notEqual(diagram.pointerSession, null);
+    globalThis.window.dispatch('pointerup', { pointerId: 103, clientX: p1.x, clientY: p1.y });
+    assert.equal(diagram.pointerSession, null);
+
+    // 4. Enter長押し（repeat: true）では再生成が連打されない
+    diagram.hitSurface.dispatch('keydown', { key: 'Enter', repeat: false, preventDefault() {} });
+    diagram.hitSurface.dispatch('keydown', { key: 'Enter', repeat: true, preventDefault() {} });
+    diagram.hitSurface.dispatch('keydown', { key: 'Enter', repeat: true, preventDefault() {} });
+    assert.equal(restarts.length, 1);
+  } finally {
+    globalThis.document = prevDoc;
+    globalThis.window = prevWin;
+  }
+});
+
+test('#24 図鑑のrestore重複抑止とサムネイルのSVG拒否・ラスター画像許可が機能する', () => {
+  assert.equal(isSafeThumbnailUrl('data:image/jpeg;base64,AAAA'), true);
+  assert.equal(isSafeThumbnailUrl('data:image/png;base64,iVBORw=='), true);
+  assert.equal(isSafeThumbnailUrl('data:image/webp;base64,UklGRg=='), true);
+  assert.equal(isSafeThumbnailUrl('data:image/svg+xml,<svg onload=alert(1)>'), false);
+  assert.equal(isSafeThumbnailUrl('data:image/svg+xml;base64,PHN2Zz4='), false);
+  assert.equal(isSafeThumbnailUrl('javascript:alert(1)'), false);
+
+  const mock = createStorageMock();
+  globalThis.window = { localStorage: mock.localStorage };
+  const tabA = new CrystalGallery();
+  const tabB = new CrystalGallery();
+
+  const entry = {
+    name: '樹枝状',
+    temperature: -14.5,
+    humidity: 76,
+    initialTemperature: -14.5,
+    initialHumidity: 76,
+    seed: 14576,
+    stepCount: 200,
+    themeId: 'indigo',
+    wasModifiedMidGrowth: false,
+    conditionHistory: [],
+    thumbnail: 'data:image/jpeg;base64,AAAA',
+  };
+  const added = tabA.add(entry);
+  assert.equal(added.ok, true);
+  const removed = tabA.remove(added.item.id);
+  assert.equal(removed.ok, true);
+
+  // 別タブで同じ状態の結晶を保存した直後に元タブで「元に戻す」を押しても重複しない
+  const addedByB = tabB.add(entry);
+  assert.equal(addedByB.ok, true);
+  const restored = tabA.restore(removed.item, removed.index);
+  assert.equal(restored.ok, true);
+  assert.equal(restored.alreadyExists, true);
+  assert.equal(tabA.getAll().length, 1);
+
+  // SVGサムネイル混入データは読み込み時に空文字へ無害化される
+  mock.localStorage.setItem(
+    STORAGE_KEY,
+    JSON.stringify([{ ...addedByB.item, thumbnail: 'data:image/svg+xml;base64,PHN2Zz4=' }])
+  );
+  tabA.load();
+  assert.equal(tabA.getAll()[0].thumbnail, '');
+});
+
+test('#25 main.jsにPNG書き出し競合防止・長押し抑止・保留解除・リプレイ軌跡同期が備わっている', () => {
+  const mainJs = fs.readFileSync(path.join(ROOT_DIR, 'src/main.js'), 'utf8');
+  assert.match(mainJs, /const exportMeta = \{/);
+  assert.match(mainJs, /startSimulation\(conditions, presetId = null\)\s*\{\s*if \(this\.isExporting\) return false;/s);
+  assert.match(mainJs, /handleConditionInput\(partial\)\s*\{\s*if \(this\.isExporting\) return;/s);
+  assert.match(mainJs, /if \(nextTemp === this\.sim\.temperature && nextHum === this\.sim\.humidity\)/);
+  assert.match(mainJs, /if \(this\.sim\.stepCount < prevStepCount\)\s*\{\s*this\.renderer\.render\(this\.sim\);/s);
+  assert.match(mainJs, /if \(enabled && this\.diagram\)\s*\{\s*this\.diagram\.cancelDrag\(\);/s);
+  assert.match(mainJs, /if \(e\.repeat\) return;/);
+  assert.match(mainJs, /this\.sim\.conditionHistory\.length !== prevHistLen/);
+  assert.match(mainJs, /isSafeThumbnailUrl\(item\.thumbnail\)/);
 });

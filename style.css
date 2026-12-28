@@ -852,6 +852,7 @@ body.focus-mode .action-bar {
 body.focus-mode .app-shell {
   max-width: 100%;
   min-height: 100vh;
+  min-height: 100dvh;
   padding: 16px 16px 96px;
   display: flex;
   align-items: center;
@@ -865,8 +866,10 @@ body.focus-mode .studio-layout {
 }
 
 body.focus-mode .canvas-frame {
-  width: min(100%, 80vh);
-  max-height: 80vh;
+  width: min(100%, 80vh, calc(100vh - 156px));
+  width: min(100%, 80vh, calc(100dvh - 156px));
+  max-height: min(80vh, calc(100vh - 156px));
+  max-height: min(80vh, calc(100dvh - 156px));
 }
 
 body.focus-mode .focus-dock {
@@ -1066,6 +1069,15 @@ body.focus-mode .toast {
 
   body.focus-mode .toast {
     bottom: 140px;
+  }
+}
+
+@media (max-width: 560px) {
+  body.focus-mode .canvas-frame {
+    width: min(100%, 80vh, calc(100vh - 204px));
+    width: min(100%, 80vh, calc(100dvh - 204px));
+    max-height: min(80vh, calc(100vh - 204px));
+    max-height: min(80vh, calc(100dvh - 204px));
   }
 }
 

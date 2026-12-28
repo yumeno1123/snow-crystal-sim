@@ -1,6 +1,7 @@
-import { BACKDROP_THEMES } from './presets.js';
+import { BACKDROP_THEMES } from './presets.js?v=20261228-8';
 
 export const STORAGE_KEY = 'snow_crystal_atelier_gallery_v1';
+const SAFE_THUMBNAIL_RE = /^data:image\/(jpeg|png|webp);base64,[A-Za-z0-9+/=]+$/;
 const MAX_ITEMS = 24;
 const MAX_HISTORY_ENTRIES = 600;
 const TEMP_MIN = -25;
@@ -12,6 +13,10 @@ const DEFAULT_HUMIDITY = 84;
 const DEFAULT_SEED = 15084;
 const VALID_THEME_IDS = new Set(BACKDROP_THEMES.map((t) => t.id));
 const DEFAULT_THEME_ID = BACKDROP_THEMES[0].id;
+
+export function isSafeThumbnailUrl(value) {
+  return typeof value === 'string' && SAFE_THUMBNAIL_RE.test(value);
+}
 
 function clampFinite(val, min, max, fallback) {
   const num = Number(val);
@@ -75,10 +80,7 @@ function sanitizeItem(raw) {
     typeof raw.name === 'string' && raw.name.trim()
       ? raw.name.trim().slice(0, 60)
       : '雪の結晶';
-  const thumbnail =
-    typeof raw.thumbnail === 'string' && raw.thumbnail.startsWith('data:image/')
-      ? raw.thumbnail
-      : '';
+  const thumbnail = isSafeThumbnailUrl(raw.thumbnail) ? raw.thumbnail : '';
   const themeId = VALID_THEME_IDS.has(raw.themeId) ? raw.themeId : DEFAULT_THEME_ID;
   const conditionHistory = sanitizeHistory(raw.conditionHistory);
 
@@ -225,6 +227,14 @@ export class CrystalGallery {
     this.load();
     const safeItem = sanitizeItem(item);
     if (!safeItem) return { ok: false, reason: '復元データが不正です。' };
+
+    if (
+      this.items.some(
+        (existing) => existing.id === safeItem.id || isSameSnapshot(existing, safeItem)
+      )
+    ) {
+      return { ok: true, alreadyExists: true, evicted: null };
+    }
 
     const prev = this.items.slice();
     const safeIdx = Math.max(0, Math.min(index, this.items.length));

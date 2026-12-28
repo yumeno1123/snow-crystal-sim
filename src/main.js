@@ -5,11 +5,11 @@ import {
   describeHumidity,
   createRandomSeed,
   createRandomCondition,
-} from './presets.js';
-import { SnowCrystalSimulation } from './simulation.js';
-import { SnowCrystalRenderer } from './renderer.js';
-import { CrystalGallery, STORAGE_KEY } from './gallery.js';
-import { ConditionDiagram } from './diagram.js?v=20261228-7';
+} from './presets.js?v=20261228-8';
+import { SnowCrystalSimulation } from './simulation.js?v=20261228-8';
+import { SnowCrystalRenderer } from './renderer.js?v=20261228-8';
+import { CrystalGallery, STORAGE_KEY, isSafeThumbnailUrl } from './gallery.js?v=20261228-8';
+import { ConditionDiagram } from './diagram.js?v=20261228-8';
 
 const SPEED_STEPS = {
   slow: 4,
@@ -150,7 +150,7 @@ class SnowCrystalApp {
 
     this.els.randomBtn.addEventListener('click', () => {
       const cond = createRandomCondition();
-      this.startSimulation(cond, 'random');
+      if (!this.startSimulation(cond, 'random')) return;
       this.showToast(`一期一会の結晶を生成しました（${cond.temperature.toFixed(1)}℃ / ${cond.humidity}%）`);
     });
 
@@ -211,12 +211,16 @@ class SnowCrystalApp {
         if (tag === 'BUTTON' || tag === 'A') return;
         if (e.target && e.target.closest && e.target.closest('[role="button"]')) return;
         e.preventDefault();
+        if (e.repeat) return;
         this.togglePlay();
       } else if (e.key === 'r' || e.key === 'R') {
+        if (e.repeat) return;
         this.resetCrystal(true);
       } else if (e.key === 'f' || e.key === 'F') {
+        if (e.repeat) return;
         this.setFocusMode(!this.isFocusMode);
       } else if (e.key === 'Escape' && this.isFocusMode) {
+        if (e.repeat) return;
         this.setFocusMode(false);
       }
     });
@@ -234,25 +238,33 @@ class SnowCrystalApp {
   }
 
   handleConditionInput(partial) {
+    if (this.isExporting) return;
+
     if (this.sim.isComplete) {
       const base = this.pendingConditions || {
         temperature: this.sim.temperature,
         humidity: this.sim.humidity,
       };
-      this.pendingConditions = {
-        temperature:
-          typeof partial.temperature === 'number' ? partial.temperature : base.temperature,
-        humidity: typeof partial.humidity === 'number' ? partial.humidity : base.humidity,
-      };
-      this.syncSlidersFromSim(
-        this.pendingConditions.temperature,
-        this.pendingConditions.humidity
-      );
+      const nextTemp =
+        typeof partial.temperature === 'number' ? partial.temperature : base.temperature;
+      const nextHum =
+        typeof partial.humidity === 'number' ? partial.humidity : base.humidity;
+      if (nextTemp === this.sim.temperature && nextHum === this.sim.humidity) {
+        this.pendingConditions = null;
+        this.syncSlidersFromSim();
+      } else {
+        this.pendingConditions = { temperature: nextTemp, humidity: nextHum };
+        this.syncSlidersFromSim(nextTemp, nextHum);
+      }
       this.syncDiagram();
       return;
     }
 
+    const prevStepCount = this.sim.stepCount;
     this.sim.setConditions(partial);
+    if (this.sim.stepCount < prevStepCount) {
+      this.renderer.render(this.sim);
+    }
     this.activePresetId = 'custom';
     this.updateActivePresetUI();
     this.syncSlidersFromSim();
@@ -261,6 +273,7 @@ class SnowCrystalApp {
   }
 
   startSimulation(conditions, presetId = null) {
+    if (this.isExporting) return false;
     this.pendingConditions = null;
     if (presetId !== null) {
       this.activePresetId = presetId;
@@ -275,14 +288,15 @@ class SnowCrystalApp {
     this.renderer.render(this.sim);
     this.updateStatusUI();
     this.scheduleLoop();
+    return true;
   }
 
   applyPreset(preset, notify = true) {
-    this.startSimulation(
+    const started = this.startSimulation(
       { temperature: preset.temperature, humidity: preset.humidity, seed: preset.seed },
       preset.id
     );
-    if (notify) {
+    if (started && notify) {
       this.showToast(`「${preset.name}」の条件で成長を開始しました`);
     }
   }
@@ -295,13 +309,15 @@ class SnowCrystalApp {
     const matchedPreset = PRESETS.find(
       (p) => p.temperature === temperature && p.humidity === humidity
     );
-    this.startSimulation(
-      { temperature, humidity, seed: createRandomSeed() },
+    const started = this.startSimulation(
+      { temperature, humidity, seed: createRandomSeed(), lockInitial: true },
       matchedPreset ? matchedPreset.id : 'custom'
     );
-    this.showToast(
-      `${temperature.toFixed(1)}℃ / 水蒸気 ${humidity}% から新しく成長を開始しました`
-    );
+    if (started) {
+      this.showToast(
+        `${temperature.toFixed(1)}℃ / 水蒸気 ${humidity}% から新しく成長を開始しました`
+      );
+    }
   }
 
   resetCrystal(newSeed = true) {
@@ -319,6 +335,7 @@ class SnowCrystalApp {
   }
 
   togglePlay() {
+    if (this.isExporting) return;
     if (this.sim.isComplete) {
       this.resetCrystal(true);
       return;
@@ -333,6 +350,7 @@ class SnowCrystalApp {
   }
 
   setTheme(themeId) {
+    if (this.isExporting) return;
     this.activeThemeId = themeId;
     this.renderer.setTheme(themeId);
     syncToggleGroup(
@@ -345,6 +363,9 @@ class SnowCrystalApp {
 
   setFocusMode(enabled) {
     this.isFocusMode = enabled;
+    if (enabled && this.diagram) {
+      this.diagram.cancelDrag();
+    }
     document.body.classList.toggle('focus-mode', enabled);
     window.requestAnimationFrame(() => {
       this.resizeCanvas();
@@ -477,6 +498,11 @@ class SnowCrystalApp {
     this.isExporting = true;
 
     const wasPlaying = this.isPlaying;
+    const exportMeta = {
+      temperature: this.sim.temperature,
+      humidity: this.sim.humidity,
+      seed: this.sim.seed,
+    };
     this.stopLoop();
 
     const exportButtons = [this.els.exportPngBtn, this.els.focusPngBtn];
@@ -490,10 +516,10 @@ class SnowCrystalApp {
       try {
         const result = await this.renderer.exportHighResPngBlob(this.sim, 1400);
         const link = document.createElement('a');
-        const tempVal = this.sim.temperature;
+        const tempVal = exportMeta.temperature;
         const signPrefix = tempVal < 0 ? 'm' : '';
         const tStr = `${signPrefix}${Math.abs(tempVal).toFixed(1).replace('.', 'p')}`;
-        link.download = `snow-crystal_${tStr}C_${this.sim.humidity}pct_${this.sim.seed}.png`;
+        link.download = `snow-crystal_${tStr}C_${exportMeta.humidity}pct_${exportMeta.seed}.png`;
 
         if (typeof result === 'string') {
           link.href = result;
@@ -536,7 +562,7 @@ class SnowCrystalApp {
 
     const thumbWrap = document.createElement('div');
     thumbWrap.className = 'gallery-thumb-wrap';
-    if (item.thumbnail && item.thumbnail.startsWith('data:image/')) {
+    if (isSafeThumbnailUrl(item.thumbnail)) {
       const img = document.createElement('img');
       img.src = item.thumbnail;
       img.alt = `${item.name}のサムネイル`;
@@ -560,6 +586,7 @@ class SnowCrystalApp {
     loadBtn.appendChild(meta);
 
     loadBtn.addEventListener('click', () => {
+      if (this.isExporting) return;
       if (item.themeId) this.setTheme(item.themeId);
       this.startSimulation(
         {
@@ -641,8 +668,13 @@ class SnowCrystalApp {
 
       const prevT = this.sim.temperature;
       const prevH = this.sim.humidity;
+      const prevHistLen = this.sim.conditionHistory.length;
       this.sim.step(SPEED_STEPS[this.speedKey]);
-      if (this.sim.temperature !== prevT || this.sim.humidity !== prevH) {
+      if (
+        this.sim.temperature !== prevT ||
+        this.sim.humidity !== prevH ||
+        this.sim.conditionHistory.length !== prevHistLen
+      ) {
         this.syncSlidersFromSim();
         this.syncDiagram();
       }

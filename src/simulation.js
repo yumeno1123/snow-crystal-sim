@@ -263,12 +263,14 @@ export class SnowCrystalSimulation {
     humidity = this.humidity,
     seed = this.seed,
     conditionHistory = [],
+    lockInitial = false,
   } = {}) {
     this.temperature = clamp(temperature, TEMP_MIN, TEMP_MAX, DEFAULT_TEMP);
     this.humidity = clamp(humidity, HUMIDITY_MIN, HUMIDITY_MAX, DEFAULT_HUMIDITY);
     this.seed = Number.isFinite(seed) ? Math.floor(seed) : DEFAULT_SEED;
     this.initialTemperature = this.temperature;
     this.initialHumidity = this.humidity;
+    this.lockInitial = Boolean(lockInitial);
     this.wasModifiedMidGrowth = false;
     this.conditionHistory = [];
     this.replayQueue = normalizeConditionHistory(conditionHistory);
@@ -352,6 +354,7 @@ export class SnowCrystalSimulation {
     }
 
     if (
+      !this.lockInitial &&
       this.stepCount <= EARLY_CHANGE_STEP_LIMIT &&
       !fromReplay &&
       this.conditionHistory.length === 0
@@ -421,7 +424,7 @@ export class SnowCrystalSimulation {
     }
     // 同一ステップ内の連続操作（一時停止中の往復ドラッグ等）は1回に集約して反映し、
     // 図鑑リプレイと完全に同じ結果になることを保証する
-    if (this.stepCount > EARLY_CHANGE_STEP_LIMIT) {
+    if (this.stepCount > EARLY_CHANGE_STEP_LIMIT || this.conditionHistory.length > 0) {
       this.adjustFarFieldVapor(this.lastSteppedTemperature, this.lastSteppedHumidity);
     }
     this.lastSteppedTemperature = this.temperature;
