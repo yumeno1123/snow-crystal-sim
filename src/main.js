@@ -10,16 +10,16 @@ import {
   describeHumidity,
   createRandomSeed,
   createRandomCondition,
-} from './presets.js?v=20261228-25';
-import { SnowCrystalSimulation } from './simulation.js?v=20261228-25';
-import { SnowCrystalRenderer, MAX_LIGHT_ELEVATION } from './renderer.js?v=20261228-25';
+} from './presets.js?v=20261228-26';
+import { SnowCrystalSimulation } from './simulation.js?v=20261228-26';
+import { SnowCrystalRenderer, MAX_LIGHT_ELEVATION } from './renderer.js?v=20261228-26';
 import {
   SnowCrystalRenderer3D,
   DEFAULT_3D_POSE,
   isWebGLSupported,
-} from './renderer3d.js?v=20261228-25';
-import { CrystalGallery, STORAGE_KEY, isSafeThumbnailUrl } from './gallery.js?v=20261228-25';
-import { ConditionDiagram } from './diagram.js?v=20261228-25';
+} from './renderer3d.js?v=20261228-26';
+import { CrystalGallery, STORAGE_KEY, isSafeThumbnailUrl } from './gallery.js?v=20261228-26';
+import { ConditionDiagram } from './diagram.js?v=20261228-26';
 import {
   STAMP_STORAGE_KEY,
   STAMP_CATALOG,
@@ -28,7 +28,7 @@ import {
   classifyPresetByCondition,
   classifyCrystalStamp,
   StampBook,
-} from './stamps.js?v=20261228-25';
+} from './stamps.js?v=20261228-26';
 
 const SPEED_STEPS = {
   slow: 4,

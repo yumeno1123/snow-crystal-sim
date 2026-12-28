@@ -1814,6 +1814,7 @@ test('#40 3D立体プレビュー（2D/3D切替・クォータニオン回転・
     quatFromEuler,
     quatToMat3,
     mat3Transpose,
+    computeCrystal3DProfile,
     computeSafeExportSize,
     isWebGLSupported,
     SnowCrystalRenderer3D,
@@ -1860,6 +1861,23 @@ test('#40 3D立体プレビュー（2D/3D切替・クォータニオン回転・
   );
   assert.equal(computeSafeExportSize(NaN, { maxTextureSize: 128 }), 256);
 
+  // 2b. 結晶タイプに応じた3D厚み・テラスプロファイル（六角板・複層星板 > 細星・扇状 > 樹枝 > 羊歯）
+  const plateProf = computeCrystal3DProfile(-2.5, 36);
+  const coldPlateProf = computeCrystal3DProfile(-22.5, 60);
+  const needleProf = computeCrystal3DProfile(-7.5, 76);
+  const dendriteProf = computeCrystal3DProfile(-14.5, 76);
+  const fernProf = computeCrystal3DProfile(-16.0, 96);
+  const fallbackProf = computeCrystal3DProfile(NaN, Infinity);
+  assert.ok(plateProf.halfThick > coldPlateProf.halfThick, '六角板は複層星板以上に厚いこと');
+  assert.ok(coldPlateProf.halfThick > dendriteProf.halfThick, '複層星板は樹枝状より厚いこと');
+  assert.ok(needleProf.halfThick > dendriteProf.halfThick, '細星は同湿度の樹枝状より芯が厚いこと');
+  assert.ok(dendriteProf.halfThick > fernProf.halfThick, '樹枝状は羊歯状より厚いこと');
+  assert.ok(plateProf.terraceStrength > fernProf.terraceStrength, '六角板は底面テラス段差がより強いこと');
+  assert.ok(
+    fallbackProf.halfThick >= 0.11 && fallbackProf.halfThick <= 0.22 && fallbackProf.bevelK >= 0.013,
+    '異常値入力でも安全な既定プロファイルに収まること'
+  );
+
   // 3. 3Dレンダラーの姿勢操作・リセット・非ブラウザ環境での安全な非対応判定
   assert.equal(isWebGLSupported(), false);
   const r3d = new SnowCrystalRenderer3D();
@@ -1886,6 +1904,10 @@ test('#40 3D立体プレビュー（2D/3D切替・クォータニオン回転・
     const tex1Cached = renderer.buildSurfaceTextureData(sim);
     assert.equal(tex1.size, 140);
     assert.equal(tex1.version, tex1Cached.version, '同一状態では3Dテクスチャをキャッシュ再利用すること');
+    assert.equal(tex1.temperature, -14.5);
+    assert.equal(tex1.humidity, 76);
+    assert.equal(tex1Cached.temperature, -14.5);
+    assert.equal(tex1Cached.humidity, 76);
 
     let nonZeroMask = 0;
     for (let i = 1; i < tex1.data.length; i += 4) {
@@ -1946,5 +1968,8 @@ test('#40 3D立体プレビュー（2D/3D切替・クォータニオン回転・
   assert.match(renderer3dJs, /float sMax\(/);
   assert.match(renderer3dJs, /smoothSignZ/);
   assert.match(renderer3dJs, /smoothstep\(0\.04,\s*0\.26,\s*NoV\)/);
+  assert.match(renderer3dJs, /uniform float uHalfThick;/);
+  assert.match(renderer3dJs, /float evalReliefShadow\(/);
+  assert.match(renderer3dJs, /vec3 backP = hitP \+ lRefract \* travelDist;/);
   assert.doesNotMatch(renderer3dJs, /if\s*\(hitHalfH\s*<\s*0\.001\)/);
 });

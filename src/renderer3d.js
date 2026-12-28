@@ -1,5 +1,5 @@
-import { BACKDROP_THEMES } from './presets.js?v=20261228-25';
-import { computeLightRig, MAX_LIGHT_ELEVATION } from './renderer.js?v=20261228-25';
+import { BACKDROP_THEMES } from './presets.js?v=20261228-26';
+import { computeLightRig, MAX_LIGHT_ELEVATION } from './renderer.js?v=20261228-26';
 
 export const DEFAULT_3D_POSE = Object.freeze({
   rotX: 0.42,
@@ -55,10 +55,14 @@ uniform vec2 uEnvKey;
 uniform vec2 uEnvFill;
 uniform float uEnvShift;
 
-const float HALF_THICK = 0.135;
+uniform float uHalfThick;
+uniform float uBaseRatio;
+uniform float uTerraceStrength;
+uniform float uBevelK;
+
 const float MASK_CUT = 0.34;
 const float XY_SCALE = 0.14;
-const float BEVEL_K = 0.015;
+const float TERRACE_FREQ = 25.13274; // 4段の底面テラス（4 * 2π）
 
 float hashGrain(vec2 p) {
   float h = fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453123);
@@ -123,9 +127,13 @@ float sMax(float a, float b, float k) {
 
 float evalHalfHeight(vec3 surf) {
   float rim = smoothstep(0.28, 0.64, surf.g);
-  float baseThick = mix(0.24, 0.34, rim);
-  float relief = surf.r * 0.66 * rim;
-  return HALF_THICK * (baseThick + relief);
+  float baseThick = mix(uBaseRatio * 0.78, uBaseRatio, rim);
+  float rawH = clamp((surf.r - 0.08) / 0.92, 0.0, 1.0);
+  float sculptedH = rawH * mix(0.80, 1.0, rawH);
+  // 結晶の底面テラス（分子層の段差）を滑らかで微分可能な波形で付与
+  float terracedH = sculptedH - (sin(sculptedH * TERRACE_FREQ) / TERRACE_FREQ) * uTerraceStrength;
+  float relief = clamp(terracedH, 0.0, 1.0) * (1.0 - uBaseRatio) * rim;
+  return uHalfThick * (baseThick + relief);
 }
 
 float evalSlabSdf(vec3 p, out vec3 surf, out float halfH, out float sideWeight) {
@@ -133,13 +141,19 @@ float evalSlabSdf(vec3 p, out vec3 surf, out float halfH, out float sideWeight) 
   halfH = evalHalfHeight(surf);
   float dXY = (MASK_CUT - surf.g) * XY_SCALE;
   float dZ = abs(p.z) - halfH;
-  sideWeight = 0.5 + 0.5 * clamp((dXY - dZ) / BEVEL_K, -1.0, 1.0);
-  return sMax(dXY, dZ, BEVEL_K);
+  sideWeight = 0.5 + 0.5 * clamp((dXY - dZ) / uBevelK, -1.0, 1.0);
+  return sMax(dXY, dZ, uBevelK);
 }
 
-vec3 computeLocalNormal(vec3 hitP, float sideWeight) {
-  float stepFine = uTexel * 1.45;
-  float stepMed = uTexel * 3.1;
+vec3 computeLocalNormal(
+  vec3 hitP,
+  float halfHHit,
+  float sideWeight,
+  out float cavity,
+  out float ridge
+) {
+  float stepFine = uTexel * 1.18;
+  float stepMed = uTexel * 2.65;
 
   vec3 sL = sampleSurface(hitP.xy - vec2(stepFine, 0.0));
   vec3 sR = sampleSurface(hitP.xy + vec2(stepFine, 0.0));
@@ -151,22 +165,34 @@ vec3 computeLocalNormal(vec3 hitP, float sideWeight) {
   vec3 mD = sampleSurface(hitP.xy - vec2(0.0, stepMed));
   vec3 mU = sampleSurface(hitP.xy + vec2(0.0, stepMed));
 
-  float dhdx =
-    ((evalHalfHeight(sR) - evalHalfHeight(sL)) / (2.0 * stepFine)) * 0.68 +
-    ((evalHalfHeight(mR) - evalHalfHeight(mL)) / (2.0 * stepMed)) * 0.32;
-  float dhdy =
-    ((evalHalfHeight(sU) - evalHalfHeight(sD)) / (2.0 * stepFine)) * 0.68 +
-    ((evalHalfHeight(mU) - evalHalfHeight(mD)) / (2.0 * stepMed)) * 0.32;
+  float hL = evalHalfHeight(sL);
+  float hR = evalHalfHeight(sR);
+  float hD = evalHalfHeight(sD);
+  float hU = evalHalfHeight(sU);
 
-  float dmdx =
-    ((sR.g - sL.g) / (2.0 * stepFine)) * 0.55 +
-    ((mR.g - mL.g) / (2.0 * stepMed)) * 0.45;
-  float dmdy =
-    ((sU.g - sD.g) / (2.0 * stepFine)) * 0.55 +
-    ((mU.g - mD.g) / (2.0 * stepMed)) * 0.45;
+  float mhL = evalHalfHeight(mL);
+  float mhR = evalHalfHeight(mR);
+  float mhD = evalHalfHeight(mD);
+  float mhU = evalHalfHeight(mU);
+
+  float inv2Fine = 0.5 / stepFine;
+  float inv2Med = 0.5 / stepMed;
+  float dhdx = ((hR - hL) * inv2Fine) * 0.66 + ((mhR - mhL) * inv2Med) * 0.34;
+  float dhdy = ((hU - hD) * inv2Fine) * 0.66 + ((mhU - mhD) * inv2Med) * 0.34;
+
+  float avgFine = 0.25 * (hL + hR + hD + hU);
+  float avgMed = 0.25 * (mhL + mhR + mhD + mhU);
+  float lap = (halfHHit - avgFine) * 0.58 + (halfHHit - avgMed) * 0.42;
+  float normScale = 1.0 / max(0.02, uHalfThick);
+  float faceWeight = 1.0 - sideWeight;
+  cavity = clamp(-lap * normScale * 7.8, 0.0, 1.0) * faceWeight;
+  ridge = clamp(lap * normScale * 8.6, 0.0, 1.0) * faceWeight;
+
+  float dmdx = ((sR.g - sL.g) * inv2Fine) * 0.55 + ((mR.g - mL.g) * inv2Med) * 0.45;
+  float dmdy = ((sU.g - sD.g) * inv2Fine) * 0.55 + ((mU.g - mD.g) * inv2Med) * 0.45;
 
   float smoothSignZ = clamp(hitP.z / 0.008, -1.0, 1.0);
-  vec3 faceRaw = vec3(-dhdx * 1.55, -dhdy * 1.55, smoothSignZ);
+  vec3 faceRaw = vec3(-dhdx * 2.45, -dhdy * 2.45, smoothSignZ);
   float faceLen = length(faceRaw);
   vec3 nFace = faceLen > 1e-4 ? (faceRaw / faceLen) : vec3(0.0, 0.0, hitP.z >= 0.0 ? 1.0 : -1.0);
 
@@ -179,12 +205,37 @@ vec3 computeLocalNormal(vec3 hitP, float sideWeight) {
   return bLen > 1e-4 ? (blended / bLen) : nFace;
 }
 
+float evalReliefShadow(vec3 hitP, vec3 lLight, float sideWeight) {
+  float faceSign = hitP.z >= 0.0 ? 1.0 : -1.0;
+  float sameSide = smoothstep(0.04, 0.28, lLight.z * faceSign);
+  if (sameSide <= 0.001 || sideWeight >= 0.92) {
+    return 0.0;
+  }
+
+  float occ = 0.0;
+  for (int k = 1; k <= 4; k++) {
+    float fk = float(k);
+    float dist = fk * fk * 0.011 + fk * 0.014;
+    vec3 sp = hitP + lLight * dist;
+    vec3 ss = sampleSurface(sp.xy);
+    if (ss.g <= MASK_CUT) {
+      continue;
+    }
+    float excess = evalHalfHeight(ss) - abs(sp.z);
+    if (excess > 0.0) {
+      occ = max(occ, clamp(excess / (uHalfThick * 0.24), 0.0, 1.0) * (1.12 - fk * 0.16));
+    }
+  }
+  return clamp(occ, 0.0, 1.0) * sameSide * (1.0 - sideWeight);
+}
+
 void main() {
   vec3 bgBase = evalBackdrop(vUv);
   float grain = hashGrain(gl_FragCoord.xy);
 
-  vec3 ro = vec3(0.0, 0.0, 2.72);
-  vec3 rd = normalize(vec3(vUv * 1.04, -2.18));
+  // 自然な3D遠近感を強めつつ、正面視の見かけサイズ(z=0)は維持
+  vec3 ro = vec3(0.0, 0.0, 2.16);
+  vec3 rd = normalize(vec3(vUv * 1.04, -1.73));
 
   vec3 lro = uInvRot * ro;
   vec3 lrd = uInvRot * rd;
@@ -192,8 +243,8 @@ void main() {
   vec2 boxHit = intersectBox(
     lro,
     lrd,
-    vec3(-1.01, -1.01, -HALF_THICK - 0.005),
-    vec3(1.01, 1.01, HALF_THICK + 0.005)
+    vec3(-1.01, -1.01, -uHalfThick - 0.006),
+    vec3(1.01, 1.01, uHalfThick + 0.006)
   );
 
   if (boxHit.x > boxHit.y || boxHit.y < 0.0) {
@@ -263,7 +314,9 @@ void main() {
   float freshVal = surfHit.b;
   float ageClear = 1.0 - freshVal;
 
-  vec3 nLocal = computeLocalNormal(hitP, sideWeightHit);
+  float cavity = 0.0;
+  float ridge = 0.0;
+  vec3 nLocal = computeLocalNormal(hitP, halfHHit, sideWeightHit, cavity, ridge);
   vec3 N = normalize(uRot * nLocal);
   vec3 V = -rd;
   if (dot(N, V) < 0.0) {
@@ -273,53 +326,95 @@ void main() {
   float NoV = clamp(dot(N, V), 0.0, 1.0);
   float NoL1 = clamp(dot(N, uL1), 0.0, 1.0);
   float NoL2 = clamp(dot(N, uL2), 0.0, 1.0);
-  float spec1 = pow(clamp(dot(N, uH1), 0.0, 1.0), 84.0);
-  float sheen1 = pow(clamp(dot(N, uH1), 0.0, 1.0), 16.0);
-  float spec2 = pow(clamp(dot(N, uH2), 0.0, 1.0), 40.0);
+  float NoH1 = clamp(dot(N, uH1), 1e-4, 1.0);
+  float NoH2 = clamp(dot(N, uH2), 1e-4, 1.0);
+  float spec1 = pow(NoH1, 92.0);
+  float sheen1 = pow(NoH1, 16.0);
+  float spec2 = pow(NoH2, 42.0);
 
-  float localThick = clamp(halfHHit / HALF_THICK, 0.0, 1.0);
+  vec3 lLight1 = normalize(uInvRot * uL1);
+  float reliefShadow = evalReliefShadow(hitP, lLight1, sideWeightHit);
+
+  float localThick = clamp(halfHHit / max(0.04, uHalfThick), 0.0, 1.0);
   float slopeMag = clamp(length(nLocal.xy), 0.0, 1.0);
   float faceSlope = slopeMag * (1.0 - sideWeightHit);
   float sideRim = max(sideWeightHit, 1.0 - smoothstep(0.32, 0.72, mVal));
   float edgeFacet = max(faceSlope, sideRim);
 
-  // 背景屈折＋微細プリズム色分散（氷の屈折率 n=1.31 ベース）
-  vec2 refractShift = N.xy * (0.075 * uRefractStrength) * (0.45 + 0.55 * localThick);
-  vec3 refractedBg;
-  refractedBg.r = evalBackdrop(clamp(vUv - refractShift * 1.07, vec2(-1.0), vec2(1.0))).r;
-  refractedBg.g = evalBackdrop(clamp(vUv - refractShift, vec2(-1.0), vec2(1.0))).g;
-  refractedBg.b = evalBackdrop(clamp(vUv - refractShift * 0.93, vec2(-1.0), vec2(1.0))).b;
-
-  // 透明な氷の奥に反対側の切子面がうっすら透ける内部反射
+  // 透明な氷の奥へ屈折した光線を進め、反対側の面・縁のズレ（3D視差）と通過距離を計算
   vec3 nLocalFace = dot(nLocal, -lrd) < 0.0 ? -nLocal : nLocal;
   vec3 lRefract = refract(lrd, nLocalFace, 1.0 / 1.31);
-  vec2 backSampleXY = hitP.xy + lRefract.xy * (halfHHit * 1.25);
-  vec3 backSurf = sampleSurface(backSampleXY);
-  float internalFacet = clamp(abs(backSurf.r - hVal) * 2.1, 0.0, 1.0) * backSurf.g;
+  float faceCross = (abs(hitP.z) + halfHHit) / max(0.36, abs(lRefract.z));
+  float sideCross = uHalfThick * 1.65;
+  float travelDist = clamp(mix(faceCross, sideCross, sideWeightHit), 0.04, 0.62);
 
-  // 切子面の屈折影（斜光テーマでは白飛び防止のため輪郭コントラストを強化）
+  vec3 backP = hitP + lRefract * travelDist;
+  vec3 backSurf = sampleSurface(backP.xy);
+  float backStep = uTexel * 2.2;
+  vec3 backSurfX = sampleSurface(backP.xy + vec2(backStep, 0.0));
+  vec3 backSurfY = sampleSurface(backP.xy + vec2(0.0, backStep));
+  vec2 backGradH = vec2(backSurfX.r - backSurf.r, backSurfY.r - backSurf.r);
+  vec2 backGradM = vec2(backSurfX.g - backSurf.g, backSurfY.g - backSurf.g);
+  float backSlope = clamp(length(backGradH) * 5.8, 0.0, 1.0) * backSurf.g;
+  float backEdge = clamp(length(backGradM) * 3.4, 0.0, 1.0);
+  float internalFacet = clamp(
+    max(abs(backSurf.r - hVal) * 2.35 * backSurf.g, backSlope * 0.85),
+    0.0,
+    1.0
+  );
+  float backRimGlint = backEdge * (0.45 + 0.55 * (1.0 - NoV));
+
+  // 前面＋裏面の二重屈折とプリズム色分散（氷の屈折率 n=1.31 ベース）
+  vec3 backBendWorld = uRot * vec3(backGradH * 0.9 + backGradM * 0.45, 0.0);
+  vec2 backBend = clamp(backBendWorld.xy * 0.14, vec2(-0.04), vec2(0.04));
+  vec2 refractShift =
+    N.xy * (0.088 * uRefractStrength) * (0.42 + 0.58 * localThick) +
+    backBend * (0.65 + 0.35 * uRefractStrength);
+  vec3 refractedBg;
+  refractedBg.r = evalBackdrop(clamp(vUv - refractShift * 1.09, vec2(-1.0), vec2(1.0))).r;
+  refractedBg.g = evalBackdrop(clamp(vUv - refractShift, vec2(-1.0), vec2(1.0))).g;
+  refractedBg.b = evalBackdrop(clamp(vUv - refractShift * 0.91, vec2(-1.0), vec2(1.0))).b;
+
+  // ビール・ランバート則による氷の厚み吸収（厚い中心や角板ほど澄んだ氷青の奥行きが出る）
+  float optDepth = clamp(travelDist * (0.52 + 0.58 * backSurf.g) * (0.85 + 0.75 * uHalfThick), 0.0, 0.55);
+  vec3 absorption = exp(-optDepth * vec3(1.18, 0.52, 0.14) * (1.0 - 0.38 * uBgMode));
+  vec3 iceCol = refractedBg * absorption;
+
+  // 切子面の屈折影＋高い稜線が低い溝へ落とす3Dセルフシャドウ
   float shadowMask =
-    smoothstep(0.14, 0.82, edgeFacet) *
+    smoothstep(0.12, 0.80, edgeFacet) *
     (1.0 - NoL1 * 0.72) *
     (1.0 - 0.32 * sideWeightHit * NoV);
-  float shadowMix = clamp(shadowMask * uBevelShadowStrength * (0.72 + 0.38 * uBgMode), 0.0, 0.88);
-  vec3 iceCol = mix(refractedBg, uDarkRefractTint, shadowMix);
-
-  // 内部の繊細な溝・年輪陰影（垂直側面には不要な筋を出さない）
-  float groove = clamp(faceSlope * (1.0 - localThick * 0.35), 0.0, 1.0) * (0.24 + 0.46 * freshVal);
-  iceCol = mix(iceCol, uGrooveShadow, groove * 0.26);
-
-  // 氷本体の透明な青白ボディ（古い内側は透けて澄み、縁や段差はくっきり光る）
-  float bodyOpacity = clamp(
-    0.09 + localThick * 0.14 + edgeFacet * 0.24 + (1.0 - NoV) * 0.22 - ageClear * 0.06,
-    0.06,
-    0.66
+  float shadowMix = clamp(
+    (shadowMask * uBevelShadowStrength + reliefShadow * 0.46) * (0.74 + 0.34 * uBgMode),
+    0.0,
+    0.88
   );
-  vec3 bodyTint = mix(uIceBase, uIceMid, clamp(0.32 + NoL1 * 0.45 + internalFacet * 0.35, 0.0, 1.0));
+  iceCol = mix(iceCol, uDarkRefractTint, shadowMix);
+
+  // 内部の繊細な溝・凹みAO・年輪陰影（垂直側面には不要な筋を出さない）
+  float groove = clamp(
+    faceSlope * (1.0 - localThick * 0.32) * (0.28 + 0.46 * freshVal) + cavity * 0.82,
+    0.0,
+    1.0
+  );
+  iceCol = mix(iceCol, uGrooveShadow, groove * 0.32);
+
+  // 氷本体の透明な青白ボディ（厚い結晶・奥行き方向ほど立体的な氷の量感が出る）
+  float bodyOpacity = clamp(
+    0.08 + localThick * 0.14 + optDepth * 0.24 + edgeFacet * 0.22 + (1.0 - NoV) * 0.20 - ageClear * 0.06,
+    0.06,
+    0.68
+  );
+  vec3 bodyTint = mix(
+    uIceBase,
+    uIceMid,
+    clamp(0.30 + NoL1 * 0.44 + internalFacet * 0.38 + backRimGlint * 0.24, 0.0, 1.0)
+  );
   iceCol = mix(iceCol, bodyTint, bodyOpacity);
 
   // フレネル反射＋スタジオ環境映り込み
-  float fresnel = 0.03 + 0.97 * pow(1.0 - NoV, 3.8);
+  float fresnel = 0.03 + 0.97 * pow(max(1.0 - NoV, 1e-4), 3.6);
   vec3 reflDir = reflect(-V, N);
   float envBand = clamp(
     0.5 + dot(reflDir.xy, uEnvKey) * 0.42 + reflDir.z * 0.22 + uEnvShift,
@@ -337,14 +432,17 @@ void main() {
     iceCol = mix(iceCol, uDarkRefractTint, prismContour * 0.42);
   }
 
-  iceCol = mix(iceCol, envColor, clamp(fresnel * (0.62 - 0.14 * uBgMode), 0.0, 0.78));
+  iceCol = mix(iceCol, envColor, clamp(fresnel * (0.64 - 0.14 * uBgMode), 0.0, 0.78));
 
-  // 側面エッジのきらめき＆鋭利な点ハイライト
-  float sideGlow = sideRim * (0.22 + 0.58 * NoL1 + 0.36 * NoL2);
-  float facetRim = smoothstep(0.35, 0.92, edgeFacet) * (0.28 * NoL1 + 0.18 * NoL2);
+  // 側面エッジ・稜線クレスト・裏面透過プリズムのきらめき
+  float litMask = 1.0 - reliefShadow * 0.65;
+  float sideGlow = sideRim * (0.24 + 0.58 * NoL1 + 0.36 * NoL2);
+  float facetRim = smoothstep(0.32, 0.90, edgeFacet) * (0.30 * NoL1 + 0.18 * NoL2) * litMask;
+  float crestGlow = ridge * (0.20 + 0.52 * NoL1 + 0.28 * NoL2) * litMask;
+  float backSparkle = (internalFacet * 0.26 + backRimGlint * 0.30) * (0.45 + 0.55 * NoL2);
   vec3 highlight =
-    uIceBright * (spec1 * 1.15 + sheen1 * 0.24 + sideGlow * 0.48 + internalFacet * 0.14) +
-    uIceMid * (spec2 * 0.55 + facetRim * 0.45);
+    uIceBright * (spec1 * 1.22 * litMask + sheen1 * 0.24 + sideGlow * 0.50 + crestGlow * 0.36 + backSparkle * 0.52) +
+    uIceMid * (spec2 * 0.58 + facetRim * 0.46 + backRimGlint * 0.22);
 
   iceCol = min(vec3(1.0), iceCol + highlight);
 
@@ -460,6 +558,33 @@ export function mat3Transpose(m) {
     m[5],
     m[8],
   ]);
+}
+
+export function computeCrystal3DProfile(temperature = -14.5, humidity = 76) {
+  const t = clamp(finiteOr(temperature, -14.5), -26, 0);
+  const h = clamp(finiteOr(humidity, 76), 25, 100);
+
+  const dryness = clamp((92 - h) / 60, 0, 1);
+  const warmPlate = clamp((t + 6.5) / 5.0, 0, 1);
+  const coldPlate = clamp((-18.0 - t) / 5.5, 0, 1);
+  const needleBand = Math.exp(-Math.pow((t + 7.5) / 2.6, 2));
+
+  const halfThick = clamp(
+    0.112 + dryness * 0.072 + warmPlate * 0.032 + coldPlate * 0.042 + needleBand * 0.024,
+    0.11,
+    0.22
+  );
+  const plateFactor = clamp(dryness * 0.55 + warmPlate * 0.35 + coldPlate * 0.45, 0, 1);
+  const baseRatio = clamp(0.24 + plateFactor * 0.14, 0.22, 0.4);
+  const terraceStrength = clamp(0.1 + plateFactor * 0.22, 0.1, 0.32);
+  const bevelK = clamp(0.013 + (halfThick - 0.11) * 0.075, 0.013, 0.021);
+
+  return {
+    halfThick,
+    baseRatio,
+    terraceStrength,
+    bevelK,
+  };
 }
 
 export function computeSafeExportSize(requestedSize = 1400, limits = {}) {
@@ -668,6 +793,10 @@ export class SnowCrystalRenderer3D {
       'uEnvKey',
       'uEnvFill',
       'uEnvShift',
+      'uHalfThick',
+      'uBaseRatio',
+      'uTerraceStrength',
+      'uBevelK',
     ];
     const uniforms = {};
     for (const name of uniformNames) {
@@ -804,6 +933,12 @@ export class SnowCrystalRenderer3D {
     gl.uniform2f(u.uEnvKey, lightRig.envKeyX, -lightRig.envKeyY);
     gl.uniform2f(u.uEnvFill, lightRig.envFillX, -lightRig.envFillY);
     gl.uniform1f(u.uEnvShift, lightRig.envShift);
+
+    const profile = computeCrystal3DProfile(surfaceData.temperature, surfaceData.humidity);
+    gl.uniform1f(u.uHalfThick, profile.halfThick);
+    gl.uniform1f(u.uBaseRatio, profile.baseRatio);
+    gl.uniform1f(u.uTerraceStrength, profile.terraceStrength);
+    gl.uniform1f(u.uBevelK, profile.bevelK);
 
     gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
     return !gl.isContextLost();

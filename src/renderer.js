@@ -1,4 +1,4 @@
-import { BACKDROP_THEMES } from './presets.js?v=20261228-25';
+import { BACKDROP_THEMES } from './presets.js?v=20261228-26';
 
 const TWO_INV_SQRT3 = 2 / Math.sqrt(3);
 const HIST_BINS = 64;
@@ -1407,6 +1407,8 @@ export class SnowCrystalRenderer {
         data: this.surfaceTexData,
         size,
         version: this.surfaceTexVersion,
+        temperature: sim.temperature,
+        humidity: sim.humidity,
       };
     }
 
@@ -1472,6 +1474,8 @@ export class SnowCrystalRenderer {
       data: tex,
       size,
       version: this.surfaceTexVersion,
+      temperature: sim.temperature,
+      humidity: sim.humidity,
     };
   }
 
