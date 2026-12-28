@@ -19,17 +19,21 @@ import {
   quatFromEuler,
   isWebGLSupported,
 } from './renderer3d.js?v=20261228-34';
-import { CrystalGallery, STORAGE_KEY, isSafeThumbnailUrl } from './gallery.js?v=20261228-34';
+import { CrystalGallery, STORAGE_KEY } from './gallery.js?v=20261228-34';
 import { ConditionDiagram } from './diagram.js?v=20261228-34';
 import {
   STAMP_STORAGE_KEY,
-  STAMP_CATALOG,
   getStampById,
   classifyPresetByCondition,
   classifyCrystalStamp,
   StampBook,
 } from './stamps.js?v=20261228-34';
-import { createStampIconSvg } from './stamp-icons.js?v=20261228-34';
+import {
+  renderStageTriviaView,
+  renderStampBookView,
+  renderStampDetailView,
+  renderGalleryView,
+} from './collection-ui.js?v=20261228-34';
 
 const DEFAULT_3D_QUAT = quatFromEuler(
   DEFAULT_3D_POSE.rotX,
@@ -139,17 +143,6 @@ function syncToggleButton(btn, active) {
   if (!btn) return;
   btn.classList.toggle('is-active', active);
   btn.setAttribute('aria-pressed', active ? 'true' : 'false');
-}
-
-function syncStampStatusPill(el, count) {
-  if (!el) return;
-  el.textContent = count > 0 ? `観測済み · ${count}回` : '未観測';
-  el.dataset.collected = count > 0 ? 'true' : 'false';
-}
-
-function formatStampMark(count) {
-  if (count > 1) return `×${count}`;
-  return count === 1 ? '済' : '未';
 }
 
 function isTiltSensorSupported() {
@@ -1868,11 +1861,7 @@ class SnowCrystalApp {
     if (!force && renderKey === this.lastRenderedStageTriviaKey) return;
 
     this.lastRenderedStageTriviaKey = renderKey;
-    const stamp = getStampById(stampId);
-    this.els.stageTriviaTitle.textContent = stamp.name;
-    syncStampStatusPill(this.els.stageTriviaStatus, count);
-    this.els.stageTriviaBody.textContent = stamp.trivia;
-    this.els.stageTriviaCond.textContent = stamp.conditionText;
+    renderStageTriviaView(this.els, getStampById(stampId), count);
   }
 
   selectStamp(stampId) {
@@ -1881,88 +1870,13 @@ class SnowCrystalApp {
   }
 
   renderStamps() {
-    if (!this.els.stampGrid || !this.els.stampCount) return;
-    const collectedCount = this.stampBook.getCollectedCount();
-    const totalCount = this.stampBook.getTotalCount();
-    const isComplete = this.stampBook.isComplete();
-
-    this.els.stampCount.textContent = isComplete
-      ? `${collectedCount} / ${totalCount} 達成`
-      : `${collectedCount} / ${totalCount}`;
-    this.els.stampCount.dataset.complete = isComplete ? 'true' : 'false';
-    if (this.els.headerStampCount) {
-      this.els.headerStampCount.textContent = `${collectedCount}/${totalCount}`;
-      this.els.headerStampCount.dataset.complete = isComplete ? 'true' : 'false';
-    }
-
-    this.els.stampGrid.innerHTML = '';
-    for (const stamp of STAMP_CATALOG) {
-      const record = this.stampBook.getRecord(stamp.id);
-      const count = record ? record.count : 0;
-      const isCollected = count > 0;
-      const isSelected = stamp.id === this.selectedStampId;
-
-      const btn = document.createElement('button');
-      btn.type = 'button';
-      btn.className = 'stamp-card';
-      if (isCollected) btn.classList.add('is-collected');
-      if (isSelected) btn.classList.add('is-selected');
-      btn.dataset.stampId = stamp.id;
-      btn.setAttribute('aria-pressed', isSelected ? 'true' : 'false');
-      btn.setAttribute(
-        'aria-label',
-        `${stamp.name}（${isCollected ? `観測済み ${count}回` : '未観測'}）`
-      );
-
-      const iconWrap = document.createElement('span');
-      iconWrap.className = 'stamp-icon-wrap';
-      iconWrap.appendChild(createStampIconSvg(stamp.id));
-
-      const textWrap = document.createElement('span');
-      textWrap.className = 'stamp-card-text';
-
-      const nameEl = document.createElement('span');
-      nameEl.className = 'stamp-card-name';
-      nameEl.textContent = stamp.name;
-
-      const subEl = document.createElement('span');
-      subEl.className = 'stamp-card-sub';
-      subEl.textContent = stamp.shortSub;
-
-      textWrap.appendChild(nameEl);
-      textWrap.appendChild(subEl);
-
-      const badge = document.createElement('span');
-      badge.className = 'stamp-card-mark';
-      badge.textContent = formatStampMark(count);
-
-      btn.appendChild(iconWrap);
-      btn.appendChild(textWrap);
-      btn.appendChild(badge);
-      btn.addEventListener('click', () => this.selectStamp(stamp.id));
-      this.els.stampGrid.appendChild(btn);
-    }
-
-    this.renderStampDetail(this.selectedStampId);
+    renderStampBookView(this.els, this.stampBook, this.selectedStampId, (stampId) =>
+      this.selectStamp(stampId)
+    );
   }
 
   renderStampDetail(stampId) {
-    if (!this.els.stampDetailName) return;
-    const stamp = getStampById(stampId);
-    const record = this.stampBook.getRecord(stamp.id);
-    const count = record ? record.count : 0;
-    const isCollected = count > 0;
-
-    this.els.stampDetailName.textContent = stamp.name;
-    syncStampStatusPill(this.els.stampDetailStatus, count);
-    this.els.stampDetailCond.textContent = stamp.conditionText;
-    this.els.stampDetailTrivia.textContent = stamp.trivia;
-    this.els.stampDetailHint.textContent = isCollected
-      ? `条件：${stamp.hint}`
-      : `ヒント：${stamp.hint}`;
-    if (this.els.stampGrowBtn) {
-      this.els.stampGrowBtn.textContent = isCollected ? 'もう一度育てる' : 'この条件で育てる';
-    }
+    renderStampDetailView(this.els, this.stampBook, stampId);
   }
 
   growFromStamp(stampId) {
@@ -2173,97 +2087,41 @@ class SnowCrystalApp {
     }, 20);
   }
 
-  createGalleryCard(item) {
-    const card = document.createElement('article');
-    card.className = 'gallery-card';
+  restoreGalleryItem(item) {
+    if (this.isExporting) return;
+    this.stopSlideshow(false);
+    if (item.themeId) this.setTheme(item.themeId);
+    this.startSimulation(
+      {
+        temperature: item.initialTemperature ?? item.temperature,
+        humidity: item.initialHumidity ?? item.humidity,
+        seed: item.seed,
+        conditionHistory: item.conditionHistory || [],
+        autoDriftMode: 'off',
+      },
+      'custom'
+    );
+    this.showToast(`「${item.name}」の条件を復元しました`);
+    window.scrollTo({ top: 0, behavior: 'smooth' });
+  }
 
-    const loadBtn = document.createElement('button');
-    loadBtn.type = 'button';
-    loadBtn.className = 'gallery-card-main';
-    loadBtn.title = 'この条件で結晶を再現する';
-
-    const thumbWrap = document.createElement('div');
-    thumbWrap.className = 'gallery-thumb-wrap';
-    if (isSafeThumbnailUrl(item.thumbnail)) {
-      const img = document.createElement('img');
-      img.src = item.thumbnail;
-      img.alt = `${item.name}のサムネイル`;
-      img.loading = 'lazy';
-      thumbWrap.appendChild(img);
-    }
-
-    const meta = document.createElement('div');
-    meta.className = 'gallery-meta';
-    const nameEl = document.createElement('strong');
-    nameEl.className = 'gallery-name';
-    nameEl.textContent = item.name;
-    const condEl = document.createElement('span');
-    condEl.className = 'gallery-cond';
-    const badge = item.wasModifiedMidGrowth ? ' · 途中変化あり' : '';
-    condEl.textContent = `${Number(item.temperature).toFixed(1)}℃ / ${item.humidity}%${badge}`;
-    meta.appendChild(nameEl);
-    meta.appendChild(condEl);
-
-    loadBtn.appendChild(thumbWrap);
-    loadBtn.appendChild(meta);
-
-    loadBtn.addEventListener('click', () => {
-      if (this.isExporting) return;
-      this.stopSlideshow(false);
-      if (item.themeId) this.setTheme(item.themeId);
-      this.startSimulation(
-        {
-          temperature: item.initialTemperature ?? item.temperature,
-          humidity: item.initialHumidity ?? item.humidity,
-          seed: item.seed,
-          conditionHistory: item.conditionHistory || [],
-          autoDriftMode: 'off',
-        },
-        'custom'
-      );
-      this.showToast(`「${item.name}」の条件を復元しました`);
-      window.scrollTo({ top: 0, behavior: 'smooth' });
-    });
-
-    const delBtn = document.createElement('button');
-    delBtn.type = 'button';
-    delBtn.className = 'gallery-del-btn';
-    delBtn.setAttribute('aria-label', `${item.name}を図鑑から削除`);
-    delBtn.textContent = '×';
-    delBtn.addEventListener('click', (e) => {
-      e.stopPropagation();
-      const removed = this.gallery.remove(item.id);
-      if (!removed.ok) {
-        if (removed.reason) this.showToast(removed.reason);
-        this.renderGallery();
-        return;
-      }
-      this.lastDeleted = { item: removed.item, index: removed.index };
+  deleteGalleryItem(item) {
+    const removed = this.gallery.remove(item.id);
+    if (!removed.ok) {
+      if (removed.reason) this.showToast(removed.reason);
       this.renderGallery();
-      this.showToast(`「${item.name}」を削除しました`, true);
-    });
-
-    card.appendChild(loadBtn);
-    card.appendChild(delBtn);
-    return card;
+      return;
+    }
+    this.lastDeleted = { item: removed.item, index: removed.index };
+    this.renderGallery();
+    this.showToast(`「${item.name}」を削除しました`, true);
   }
 
   renderGallery() {
-    const items = this.gallery.getAll();
-    this.els.galleryCount.textContent = `${items.length} / 24`;
-    if (this.els.headerGalleryCount) {
-      this.els.headerGalleryCount.textContent = String(items.length);
-    }
-    this.els.galleryGrid.innerHTML = '';
-
-    const isEmpty = items.length === 0;
-    this.els.galleryEmpty.hidden = !isEmpty;
-    this.els.galleryGrid.hidden = isEmpty;
-    if (isEmpty) return;
-
-    for (const item of items) {
-      this.els.galleryGrid.appendChild(this.createGalleryCard(item));
-    }
+    renderGalleryView(this.els, this.gallery.getAll(), {
+      onRestore: (item) => this.restoreGalleryItem(item),
+      onDelete: (item) => this.deleteGalleryItem(item),
+    });
   }
 
   showToast(message, showUndo = false) {

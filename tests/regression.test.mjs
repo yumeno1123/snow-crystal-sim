@@ -21,8 +21,14 @@ import {
   conditionToDiagramPoint,
   diagramPointToCondition,
 } from '../src/diagram.js';
-import { STAMP_CATALOG } from '../src/stamps.js';
+import { STAMP_CATALOG, StampBook } from '../src/stamps.js';
 import { createStampIconSvg } from '../src/stamp-icons.js';
+import {
+  createGalleryCardElement,
+  renderGalleryView,
+  renderStampBookView,
+  renderStageTriviaView,
+} from '../src/collection-ui.js';
 
 const ROOT_DIR = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 
@@ -191,11 +197,11 @@ test('#3b 破損データやXSS向けURLを含むlocalStorageを安全に無害�
   assert.equal(items[0].thumbnail, '');
   assert.equal(items[1].thumbnail, 'data:image/jpeg;base64,AAAA');
 
-  const mainJs = fs.readFileSync(path.join(ROOT_DIR, 'src/main.js'), 'utf8');
-  const cardStart = mainJs.indexOf('  createGalleryCard(item) {');
-  const cardEnd = mainJs.indexOf('  renderGallery() {', cardStart);
+  const collectionUiJs = fs.readFileSync(path.join(ROOT_DIR, 'src/collection-ui.js'), 'utf8');
+  const cardStart = collectionUiJs.indexOf('export function createGalleryCardElement(');
+  const cardEnd = collectionUiJs.indexOf('export function renderGalleryView(', cardStart);
   assert.ok(cardStart !== -1 && cardEnd > cardStart);
-  const cardFn = mainJs.slice(cardStart, cardEnd);
+  const cardFn = collectionUiJs.slice(cardStart, cardEnd);
   assert.equal(cardFn.includes('innerHTML'), false);
   assert.match(cardFn, /textContent/);
 });
@@ -879,7 +885,8 @@ test('#25 main.jsにPNG書き出し競合防止・長押し抑止・保留解除
   assert.match(mainJs, /if \(enabled && this\.diagram\)\s*\{\s*this\.diagram\.cancelDrag\(\);/s);
   assert.match(mainJs, /if \(e\.repeat\) return;/);
   assert.match(mainJs, /this\.sim\.conditionHistory\.length !== prevHistLen/);
-  assert.match(mainJs, /isSafeThumbnailUrl\(item\.thumbnail\)/);
+  const collectionUiJs = fs.readFileSync(path.join(ROOT_DIR, 'src/collection-ui.js'), 'utf8');
+  assert.match(collectionUiJs, /isSafeThumbnailUrl\(item\.thumbnail\)/);
 });
 
 test('#26 プレビュー直上の成長率メーターがアクセシビリティ属性・状態連動・即時リセットを備えている', () => {
@@ -2015,8 +2022,9 @@ test('#41 UI/UX改善（スマホヒント折り返し・無効状態・タッ�
   assert.match(mainJs, /updateLightScrollCue\(\)/);
   assert.match(html, /class="header-nav"[\s\S]*?id="btn-jump-stamps"[\s\S]*?id="btn-jump-gallery"/);
   assert.match(html, /id="gallery-section"/);
-  assert.match(mainJs, /this\.els\.headerStampCount\.textContent/);
-  assert.match(mainJs, /this\.els\.headerGalleryCount\.textContent/);
+  const collectionUiJs = fs.readFileSync(path.join(ROOT_DIR, 'src/collection-ui.js'), 'utf8');
+  assert.match(collectionUiJs, /els\.headerStampCount\.textContent/);
+  assert.match(collectionUiJs, /els\.headerGalleryCount\.textContent/);
 });
 
 test('#42 ボタン全面整理（R1〜R6：ラベル統一・操作3ボタン＋保存メニュー・見え方3チップ・折りたたみ2段・全画面1段バー・3段階階層とアイコン）', () => {
@@ -2183,4 +2191,134 @@ test('#44 スタンプ用SVGアイコン生成モジュールが全10種と未�
   const fallbackSvg = createStampIconSvg('unknown-stamp-id', mockDoc);
   assert.equal(fallbackSvg.tag, 'svg');
   assert.ok(fallbackSvg.children.length > 0);
+});
+
+test('#45 collection-ui.jsがスタンプ帳・豆知識・図鑑カードを安全に描画し操作イベントを正しく繋ぐ', () => {
+  const createEl = (tag) => {
+    const classes = new Set();
+    const listeners = {};
+    return {
+      tag,
+      className: '',
+      textContent: '',
+      innerHTML: '',
+      hidden: false,
+      dataset: {},
+      attrs: {},
+      children: [],
+      classList: {
+        add: (...c) => c.forEach((x) => classes.add(x)),
+        has: (c) => classes.has(c),
+      },
+      setAttribute(k, v) {
+        this.attrs[k] = v;
+      },
+      appendChild(child) {
+        this.children.push(child);
+        return child;
+      },
+      addEventListener(type, fn) {
+        listeners[type] = fn;
+      },
+      click(evt = { stopPropagation() {} }) {
+        if (listeners.click) listeners.click(evt);
+      },
+    };
+  };
+  const mockDoc = {
+    createElement: (tag) => createEl(tag),
+    createElementNS: (_ns, tag) => createEl(tag),
+  };
+
+  // 1. 図鑑カード：安全なサムネイルのみ<img>生成＆復元・削除ハンドラ呼び出し
+  let restored = null;
+  let deleted = null;
+  let stopped = false;
+  const safeCard = createGalleryCardElement(
+    {
+      id: 'g1',
+      name: '樹枝状',
+      temperature: -15,
+      humidity: 84,
+      wasModifiedMidGrowth: true,
+      thumbnail: 'data:image/jpeg;base64,AAAA',
+    },
+    {
+      onRestore: (item) => (restored = item.id),
+      onDelete: (item) => (deleted = item.id),
+    },
+    mockDoc
+  );
+  const [loadBtn, delBtn] = safeCard.children;
+  assert.equal(loadBtn.children[0].children.length, 1);
+  assert.equal(loadBtn.children[0].children[0].tag, 'img');
+  assert.equal(loadBtn.children[1].children[1].textContent, '-15.0℃ / 84% · 途中変化あり');
+  loadBtn.click();
+  delBtn.click({ stopPropagation: () => (stopped = true) });
+  assert.equal(restored, 'g1');
+  assert.equal(deleted, 'g1');
+  assert.equal(stopped, true);
+
+  const unsafeCard = createGalleryCardElement(
+    {
+      id: 'g2',
+      name: 'テスト',
+      temperature: -5,
+      humidity: 60,
+      wasModifiedMidGrowth: false,
+      thumbnail: 'data:image/svg+xml,<svg onload=alert(1)>',
+    },
+    { onRestore() {}, onDelete() {} },
+    mockDoc
+  );
+  assert.equal(unsafeCard.children[0].children[0].children.length, 0);
+
+  // 2. 図鑑一覧：空状態と件数更新
+  const galleryEls = {
+    galleryCount: createEl('span'),
+    headerGalleryCount: createEl('span'),
+    galleryGrid: createEl('div'),
+    galleryEmpty: createEl('div'),
+  };
+  renderGalleryView(galleryEls, [], { onRestore() {}, onDelete() {} }, mockDoc);
+  assert.equal(galleryEls.galleryCount.textContent, '0 / 24');
+  assert.equal(galleryEls.headerGalleryCount.textContent, '0');
+  assert.equal(galleryEls.galleryEmpty.hidden, false);
+  assert.equal(galleryEls.galleryGrid.hidden, true);
+
+  // 3. スタンプ帳と豆知識の描画
+  const mockStorage = createStorageMock();
+  globalThis.window = { localStorage: mockStorage.localStorage };
+  const book = new StampBook();
+  book.record('dendrite');
+  book.record('dendrite');
+
+  const stampEls = {
+    stampGrid: createEl('div'),
+    stampCount: createEl('span'),
+    headerStampCount: createEl('span'),
+    stampDetailName: createEl('h3'),
+    stampDetailStatus: createEl('span'),
+    stampDetailCond: createEl('p'),
+    stampDetailTrivia: createEl('p'),
+    stampDetailHint: createEl('p'),
+    stampGrowBtn: createEl('button'),
+    stageTriviaTitle: createEl('h3'),
+    stageTriviaStatus: createEl('span'),
+    stageTriviaBody: createEl('p'),
+    stageTriviaCond: createEl('p'),
+  };
+  let selectedId = null;
+  renderStampBookView(stampEls, book, 'dendrite', (id) => (selectedId = id), mockDoc);
+  assert.equal(stampEls.stampGrid.children.length, STAMP_CATALOG.length);
+  assert.equal(stampEls.stampCount.textContent, `1 / ${STAMP_CATALOG.length}`);
+  assert.equal(stampEls.headerStampCount.textContent, `1/${STAMP_CATALOG.length}`);
+  assert.equal(stampEls.stampDetailStatus.textContent, '観測済み · 2回');
+  assert.equal(stampEls.stampGrowBtn.textContent, 'もう一度育てる');
+  stampEls.stampGrid.children[1].click();
+  assert.equal(selectedId, STAMP_CATALOG[1].id);
+
+  renderStageTriviaView(stampEls, STAMP_CATALOG[0], 2);
+  assert.equal(stampEls.stageTriviaTitle.textContent, STAMP_CATALOG[0].name);
+  assert.equal(stampEls.stageTriviaStatus.textContent, '観測済み · 2回');
 });

@@ -37,6 +37,7 @@ snow-crystal-sim/
 │   ├── presets.js      # 代表的な雪の結晶プリセット・気温説明ヘルパー
 │   ├── stamps.js       # 観測スタンプ帳（全10種）・豆知識・自動押印の保存管理
 │   ├── stamp-icons.js  # スタンプ帳用の幾何学SVG結晶アイコン生成
+│   ├── collection-ui.js # 観測スタンプ帳・豆知識・ミニ図鑑のDOM描画部品
 │   └── gallery.js      # ブラウザ内ミニ図鑑の保存・削除・元に戻す・復元
 ├── README.md
 └── .gitignore
