@@ -10,17 +10,17 @@ import {
   describeHumidity,
   createRandomSeed,
   createRandomCondition,
-} from './presets.js?v=20261228-30';
-import { SnowCrystalSimulation } from './simulation.js?v=20261228-30';
-import { SnowCrystalRenderer, MAX_LIGHT_ELEVATION } from './renderer.js?v=20261228-30';
+} from './presets.js?v=20261228-31';
+import { SnowCrystalSimulation } from './simulation.js?v=20261228-31';
+import { SnowCrystalRenderer, MAX_LIGHT_ELEVATION } from './renderer.js?v=20261228-31';
 import {
   SnowCrystalRenderer3D,
   DEFAULT_3D_POSE,
   quatFromEuler,
   isWebGLSupported,
-} from './renderer3d.js?v=20261228-30';
-import { CrystalGallery, STORAGE_KEY, isSafeThumbnailUrl } from './gallery.js?v=20261228-30';
-import { ConditionDiagram } from './diagram.js?v=20261228-30';
+} from './renderer3d.js?v=20261228-31';
+import { CrystalGallery, STORAGE_KEY, isSafeThumbnailUrl } from './gallery.js?v=20261228-31';
+import { ConditionDiagram } from './diagram.js?v=20261228-31';
 import {
   STAMP_STORAGE_KEY,
   STAMP_CATALOG,
@@ -29,7 +29,7 @@ import {
   classifyPresetByCondition,
   classifyCrystalStamp,
   StampBook,
-} from './stamps.js?v=20261228-30';
+} from './stamps.js?v=20261228-31';
 
 const DEFAULT_3D_QUAT = quatFromEuler(
   DEFAULT_3D_POSE.rotX,
@@ -388,6 +388,7 @@ class SnowCrystalApp {
     this.slideshowStepIndex = 0;
     this.slideshowCourses = [...COURSE_DRIFT_MODES].sort(() => Math.random() - 0.5);
     this.openSaveMenuKey = null;
+    this.hasWarnedStampStorage = false;
 
     this.bindElements();
     this.diagram = new ConditionDiagram(this.els.diagramContainer, {
@@ -783,6 +784,7 @@ class SnowCrystalApp {
   }
 
   resizeCanvas() {
+    if (this.isExporting) return;
     const rect = this.canvas.getBoundingClientRect();
     const dpr = Math.min(window.devicePixelRatio || 1, 2);
     const size = Math.max(300, Math.round(Math.min(rect.width, rect.height) * dpr));
@@ -882,8 +884,8 @@ class SnowCrystalApp {
       let started = true;
       if (this.sim.isComplete || this.sim.replayQueue.length > 0) {
         const base = this.pendingConditions || {
-          temperature: this.sim.initialTemperature ?? this.sim.temperature,
-          humidity: this.sim.initialHumidity ?? this.sim.humidity,
+          temperature: this.sim.temperature,
+          humidity: this.sim.humidity,
         };
         started = this.startWanderSimulation(base.temperature, base.humidity);
       } else {
@@ -1756,6 +1758,7 @@ class SnowCrystalApp {
   }
 
   setFocusMode(enabled) {
+    if (this.isExporting) return;
     this.isFocusMode = enabled;
     this.closeSaveMenus();
     this.cancelCanvasDrag();
@@ -1764,6 +1767,7 @@ class SnowCrystalApp {
     }
     document.body.classList.toggle('focus-mode', enabled);
     window.requestAnimationFrame(() => {
+      if (this.isExporting) return;
       this.resizeCanvas();
       this.renderer.render(this.sim);
       if (!enabled) {
@@ -2095,6 +2099,19 @@ class SnowCrystalApp {
     this.renderStamps();
     this.syncStageTrivia(true);
 
+    if (res.persisted) {
+      this.hasWarnedStampStorage = false;
+    } else if (!this.hasWarnedStampStorage && !this.isUndoToastVisible) {
+      this.hasWarnedStampStorage = true;
+      const prefix = res.isFirstTime
+        ? `「${res.stamp.name}」を獲得しましたが、`
+        : '観測スタンプを';
+      this.showToast(
+        `${prefix}ブラウザへ保存できませんでした（プライベートモードや容量不足の可能性があります）`
+      );
+      return;
+    }
+
     if (res.isFirstTime && !this.isUndoToastVisible) {
       if (res.totalCollected >= res.totalCount) {
         this.showToast(`全${res.totalCount}種の観測スタンプを達成しました！`);
@@ -2114,9 +2131,15 @@ class SnowCrystalApp {
     }
 
     let thumbnail = null;
+    let fellBackTo2D = false;
     if (this.is3DMode && this.renderer3d) {
       const surface = this.renderer.buildSurfaceTextureData(this.sim);
       thumbnail = this.renderer3d.captureThumbnail(surface, this.renderer.theme);
+      if (!thumbnail) {
+        fellBackTo2D = true;
+        this.fallbackTo2D();
+        this.renderer.render(this.sim);
+      }
     }
     if (!thumbnail) {
       thumbnail = this.renderer.captureThumbnail();
@@ -2145,6 +2168,8 @@ class SnowCrystalApp {
       this.showToast(
         `「${result.item.name}」を保存しました（上限24件のため最古の「${result.evicted.name}」を整理しました）`
       );
+    } else if (fellBackTo2D) {
+      this.showToast(`3D描画が中断されたため、2D表示で「${result.item.name}」を図鑑に保存しました`);
     } else {
       this.showToast(`「${result.item.name}」を図鑑に保存しました`);
     }
@@ -2255,6 +2280,7 @@ class SnowCrystalApp {
         if (this.els.resetPoseBtn) {
           this.els.resetPoseBtn.disabled = false;
         }
+        this.resizeCanvas();
         if (exportIn3D && this.is3DMode) {
           this.renderer.render(this.sim);
         }

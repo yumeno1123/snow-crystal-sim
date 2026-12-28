@@ -1,4 +1,4 @@
-import { PRESETS, AUTO_DRIFT_MODES } from './presets.js?v=20261228-30';
+import { PRESETS, AUTO_DRIFT_MODES } from './presets.js?v=20261228-31';
 
 export const STAMP_STORAGE_KEY = 'snow_crystal_atelier_stamps_v1';
 
@@ -81,7 +81,7 @@ export const STAMP_CATALOG = [
     category: 'course',
     shortSub: '雲の旅コース',
     conditionText: '雲の旅コース（自動変化）',
-    hint: '成長中の自動変化で「六角核→樹枝」を選び、途中変更せず完了させます。',
+    hint: '「結晶を選ぶ・成長コース」の成長コースで「六角核→樹枝」を選び、途中変更せず完了させます。',
     trivia:
       '物理学者・中谷宇吉郎は「雪は天から送られた手紙である」と語りました。中心が六角板で外側が樹枝状の結晶は、乾いた雲から湿った雲へ降りてきた旅の記録です。',
   },
@@ -91,7 +91,7 @@ export const STAMP_CATALOG = [
     category: 'course',
     shortSub: '雲の旅コース',
     conditionText: '雲の旅コース（自動変化）',
-    hint: '成長中の自動変化で「樹枝→六角縁」を選び、途中変更せず完了させます。',
+    hint: '「結晶を選ぶ・成長コース」の成長コースで「樹枝→六角縁」を選び、途中変更せず完了させます。',
     trivia:
       '湿った層で星形の枝を広げたあと、水蒸気の少ない層へ落ちると、6本の枝先に小さな六角板をまとった「広幅六花」になります。',
   },
@@ -101,7 +101,7 @@ export const STAMP_CATALOG = [
     category: 'course',
     shortSub: '雲の旅コース',
     conditionText: '雲の旅コース（自動変化）',
-    hint: '成長中の自動変化で「寒気層めぐり」を選び、途中変更せず完了させます。',
+    hint: '「結晶を選ぶ・成長コース」の成長コースで「寒気層めぐり」を選び、途中変更せず完了させます。',
     trivia:
       '雪の結晶は上空数千メートルから数十分かけて地上へ舞い降ります。いくつもの温度帯をくぐり抜けることで、中心から縁まで表情が変わる複雑な造形が生まれます。',
   },

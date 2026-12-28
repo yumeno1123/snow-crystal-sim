@@ -1,5 +1,5 @@
-import { BACKDROP_THEMES } from './presets.js?v=20261228-30';
-import { computeLightRig, MAX_LIGHT_ELEVATION } from './renderer.js?v=20261228-30';
+import { BACKDROP_THEMES } from './presets.js?v=20261228-31';
+import { computeLightRig, MAX_LIGHT_ELEVATION } from './renderer.js?v=20261228-31';
 
 export const DEFAULT_3D_POSE = Object.freeze({
   rotX: 0.42,
@@ -91,8 +91,11 @@ vec3 evalBackdrop(vec2 screenUv) {
 
   if (uHaloStrength > 0.0001) {
     float dist = length(screenUv);
-    float halo = pow(max(0.0, 1.0 - dist * 0.85), 2.2) * uHaloStrength;
-    col = min(vec3(1.0), col + uHaloColor * halo);
+    float haloBase = 1.0 - dist * 0.85;
+    if (haloBase > 0.0) {
+      float halo = pow(haloBase, 2.2) * uHaloStrength;
+      col = min(vec3(1.0), col + uHaloColor * halo);
+    }
   }
   return col;
 }

@@ -1,4 +1,4 @@
-import { getAutoDriftMode } from './presets.js?v=20261228-30';
+import { getAutoDriftMode } from './presets.js?v=20261228-31';
 
 const SQRT3_HALF = Math.sqrt(3) / 2;
 const TEMP_MIN = -25;
@@ -457,6 +457,8 @@ export class SnowCrystalSimulation {
     if (mode.id === 'off') {
       this.isAutoDriftSuspended = false;
       this.autoDriftWaypoints = [];
+      this.replayQueue = [];
+      this.replayIndex = 0;
       return;
     }
     if (this.replayQueue.length > 0 || this.isComplete) {

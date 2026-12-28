@@ -21,6 +21,7 @@ import {
   conditionToDiagramPoint,
   diagramPointToCondition,
 } from '../src/diagram.js';
+import { STAMP_CATALOG } from '../src/stamps.js';
 
 const ROOT_DIR = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 
@@ -2057,4 +2058,86 @@ test('#42 ボタン全面整理（R1〜R6：ラベル統一・操作3ボタン�
   assert.match(css, /\.canvas-expand-btn/);
   assert.match(mainJs, /setPlayButtonState\(/);
   assert.match(mainJs, /setButtonLabel\(/);
+});
+
+test('#43 第2回隠れバグ監査修正（[hidden]適用・全画面保存メニュー中央配置・3Dフォールバック再描画・スタンプ保存失敗通知・再現中固定解除・書き出し中ガード・文言統一・ランダム移動起点・ハローpow(0)回避）', () => {
+  const css = fs.readFileSync(path.join(ROOT_DIR, 'style.css'), 'utf8');
+  const mainJs = fs.readFileSync(path.join(ROOT_DIR, 'src/main.js'), 'utf8');
+  const renderer3dJs = fs.readFileSync(path.join(ROOT_DIR, 'src/renderer3d.js'), 'utf8');
+  const readme = fs.readFileSync(path.join(ROOT_DIR, 'README.md'), 'utf8');
+
+  // #1: [hidden] が .light-chip や .gallery-grid の display 指定に負けないこと
+  assert.match(css, /\[hidden\]\s*\{\s*display:\s*none\s*!important;\s*\}/);
+
+  // #2: 全画面ドックの保存メニューが中央基準かつ画面幅内に収まること
+  assert.match(
+    css,
+    /body\.focus-mode\s+\.focus-dock\s+\.save-menu-wrap\s*\{[^}]*position:\s*static;/s
+  );
+  assert.match(
+    css,
+    /body\.focus-mode\s+\.focus-dock\s+\.save-popover\s*\{[^}]*left:\s*50%;[^}]*right:\s*auto;[^}]*transform:\s*translateX\(-50%\);[^}]*max-width:\s*calc\(100vw\s*-\s*24px\);/s
+  );
+
+  // #3: 3Dサムネイル取得失敗時に2Dへフォールバック＆再描画してからキャプチャすること
+  assert.match(
+    mainJs,
+    /thumbnail\s*=\s*this\.renderer3d\.captureThumbnail\(surface,\s*this\.renderer\.theme\);[\s\S]*?if\s*\(!thumbnail\)\s*\{[\s\S]*?this\.fallbackTo2D\(\);[\s\S]*?this\.renderer\.render\(this\.sim\);/
+  );
+
+  // #4: スタンプ保存失敗（!res.persisted）時にユーザーへ警告通知すること
+  assert.match(mainJs, /this\.hasWarnedStampStorage/);
+  assert.match(mainJs, /if\s*\(res\.persisted\)\s*\{[\s\S]*?ブラウザへ保存できませんでした/);
+
+  // #5: 図鑑再現中に成長コース「固定（off）」を選んだら replayQueue が解除されて条件が変わらないこと
+  const replaySim = new SnowCrystalSimulation();
+  replaySim.reset({
+    temperature: -4.0,
+    humidity: 42,
+    seed: 7777,
+    conditionHistory: [
+      { step: 10, temperature: -15.5, humidity: 90 },
+      { step: 30, temperature: -6.0, humidity: 55 },
+    ],
+  });
+  assert.equal(replaySim.replayQueue.length, 2);
+  replaySim.setAutoDriftMode('off');
+  assert.equal(replaySim.replayQueue.length, 0);
+  assert.equal(replaySim.replayIndex, 0);
+  for (let i = 0; i < 40; i += 1) {
+    replaySim.step();
+  }
+  assert.equal(replaySim.temperature, -4.0);
+  assert.equal(replaySim.humidity, 42);
+
+  // #6: PNG書き出し中に resizeCanvas / setFocusMode が描画割り込みしないこと
+  assert.match(mainJs, /resizeCanvas\(\)\s*\{\s*if\s*\(this\.isExporting\)\s*return;/);
+  assert.match(
+    mainJs,
+    /setFocusMode\(enabled\)\s*\{\s*if\s*\(this\.isExporting\)\s*return;[\s\S]*?requestAnimationFrame\(\(\)\s*=>\s*\{\s*if\s*\(this\.isExporting\)\s*return;/
+  );
+
+  // #7: スタンプ帳ヒントと README.md が新UIラベルに統一されていること
+  for (const courseId of ['plate-to-dendrite', 'dendrite-to-plate', 'cloud-descent']) {
+    const stamp = STAMP_CATALOG.find((s) => s.id === courseId);
+    assert.ok(stamp, `stamp ${courseId} exists`);
+    assert.equal(stamp.hint.includes('成長中の自動変化'), false);
+    assert.match(stamp.hint, /結晶を選ぶ・成長コース/);
+  }
+  assert.equal(readme.includes('成長中の自動変化'), false);
+  assert.equal(readme.includes('鑑賞モード'), false);
+  assert.equal(readme.includes('自動鑑賞'), false);
+  assert.match(readme, /全画面モード/);
+  assert.match(readme, /おまかせ再生/);
+  assert.match(readme, /成長コース（雲の旅）/);
+
+  // #8: 完了後のランダム移動が初期位置ではなく現在位置（this.sim.temperature / humidity）から始まること
+  assert.match(
+    mainJs,
+    /if\s*\(mode\.id\s*===\s*'wander'\)\s*\{[\s\S]*?const base\s*=\s*this\.pendingConditions\s*\|\|\s*\{\s*temperature:\s*this\.sim\.temperature,\s*humidity:\s*this\.sim\.humidity,\s*\};/
+  );
+
+  // #9: 3D背景ハロー計算で pow(0.0, 2.2) が発生しないこと
+  assert.equal(renderer3dJs.includes('pow(max(0.0, 1.0 - dist * 0.85), 2.2)'), false);
+  assert.match(renderer3dJs, /float haloBase\s*=\s*1\.0\s*-\s*dist\s*\*\s*0\.85;\s*if\s*\(haloBase\s*>\s*0\.0\)/);
 });
