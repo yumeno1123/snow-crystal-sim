@@ -1227,7 +1227,7 @@ body.focus-mode .toast {
     gap: 4px;
   }
 
-  body:not(.focus-mode) .stage-meta {
+  .stage-meta {
     flex-wrap: wrap;
     font-size: 0.82rem;
     gap: 4px 8px;

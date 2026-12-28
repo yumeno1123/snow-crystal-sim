@@ -8,11 +8,11 @@ import {
   describeHumidity,
   createRandomSeed,
   createRandomCondition,
-} from './presets.js?v=20261228-18';
-import { SnowCrystalSimulation } from './simulation.js?v=20261228-18';
-import { SnowCrystalRenderer } from './renderer.js?v=20261228-18';
-import { CrystalGallery, STORAGE_KEY, isSafeThumbnailUrl } from './gallery.js?v=20261228-18';
-import { ConditionDiagram } from './diagram.js?v=20261228-18';
+} from './presets.js?v=20261228-19';
+import { SnowCrystalSimulation } from './simulation.js?v=20261228-19';
+import { SnowCrystalRenderer } from './renderer.js?v=20261228-19';
+import { CrystalGallery, STORAGE_KEY, isSafeThumbnailUrl } from './gallery.js?v=20261228-19';
+import { ConditionDiagram } from './diagram.js?v=20261228-19';
 
 const SPEED_STEPS = {
   slow: 4,
@@ -267,8 +267,8 @@ class SnowCrystalApp {
         return;
       }
       if (e.code === 'Space') {
-        if (tag === 'BUTTON' || tag === 'A') return;
-        if (e.target && e.target.closest && e.target.closest('[role="button"]')) return;
+        if (tag === 'BUTTON' || tag === 'A' || tag === 'SUMMARY') return;
+        if (e.target && e.target.closest && e.target.closest('summary, [role="button"]')) return;
         e.preventDefault();
         if (e.repeat) return;
         this.togglePlay();
@@ -389,6 +389,10 @@ class SnowCrystalApp {
         this.sim.setAutoDriftMode('wander');
         this.updateAutoDriftUI();
         this.syncDiagram();
+        if (!this.isPlaying) {
+          this.isPlaying = true;
+          this.scheduleLoop();
+        }
         this.updateStatusUI();
       }
       if (started) {
@@ -429,6 +433,9 @@ class SnowCrystalApp {
   startSimulation(conditions, presetId = null) {
     if (this.isExporting) return false;
     this.pendingConditions = null;
+    if (typeof conditions?.autoDriftMode === 'string') {
+      this.autoDriftMode = getAutoDriftMode(conditions.autoDriftMode).id;
+    }
     if (presetId !== null) {
       this.activePresetId = presetId;
     }
@@ -492,6 +499,15 @@ class SnowCrystalApp {
     }
   }
 
+  resolveMatchingPresetId(temperature, humidity) {
+    const activePreset = PRESETS.find((p) => p.id === this.activePresetId);
+    return activePreset &&
+      activePreset.temperature === temperature &&
+      activePreset.humidity === humidity
+      ? activePreset.id
+      : 'custom';
+  }
+
   resetCrystal(newSeed = true) {
     if (this.isExporting) return;
     const seed = newSeed ? createRandomSeed() : this.sim.seed;
@@ -520,14 +536,17 @@ class SnowCrystalApp {
       this.autoDriftMode === 'wander' &&
       this.sim.wasAutoDrifted &&
       !this.sim.isAutoDriftSuspended;
+    const nextTemp = useInitialOrigin ? this.sim.initialTemperature : this.sim.temperature;
+    const nextHum = useInitialOrigin ? this.sim.initialHumidity : this.sim.humidity;
+    const nextPresetId = this.resolveMatchingPresetId(nextTemp, nextHum);
     this.startSimulation(
       {
-        temperature: useInitialOrigin ? this.sim.initialTemperature : this.sim.temperature,
-        humidity: useInitialOrigin ? this.sim.initialHumidity : this.sim.humidity,
+        temperature: nextTemp,
+        humidity: nextHum,
         seed,
         autoDriftMode: this.autoDriftMode,
       },
-      null
+      nextPresetId
     );
   }
 
@@ -567,6 +586,9 @@ class SnowCrystalApp {
     window.requestAnimationFrame(() => {
       this.resizeCanvas();
       this.renderer.render(this.sim);
+      if (!enabled) {
+        this.updateDriftScrollCue();
+      }
     });
   }
 
@@ -932,6 +954,13 @@ class SnowCrystalApp {
         this.sim.humidity !== prevH ||
         this.sim.conditionHistory.length !== prevHistLen
       ) {
+        if (
+          this.activePresetId !== 'custom' &&
+          this.resolveMatchingPresetId(this.sim.temperature, this.sim.humidity) === 'custom'
+        ) {
+          this.activePresetId = 'custom';
+          this.updateActivePresetUI();
+        }
         this.syncSlidersFromSim();
         this.syncDiagram();
       }

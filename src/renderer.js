@@ -1,4 +1,4 @@
-import { BACKDROP_THEMES } from './presets.js?v=20261228-18';
+import { BACKDROP_THEMES } from './presets.js?v=20261228-19';
 
 const TWO_INV_SQRT3 = 2 / Math.sqrt(3);
 const HIST_BINS = 64;
@@ -961,6 +961,9 @@ export class SnowCrystalRenderer {
     const { haloColor: halo, haloStrength = 0.05, vaporTint, bgMode = 'radial' } = theme;
     const showMist = bgMode !== 'diagonal';
 
+    // 前回の結晶のマスクが領域外へ残って斜光影に混入するのを防ぐため確実にゼロクリア
+    this.maskImg.fill(0);
+
     // Pass 1: 対象領域のみ背景ハロー・水蒸気ヴェール・高さ場/マスク場/鮮度場を構築
     for (let py = padMinY; py <= padMaxY; py++) {
       const rowBase = py * size;
@@ -1028,6 +1031,7 @@ export class SnowCrystalRenderer {
 
     // Pass 2: 物理ガラス屈折・鋭利な切子面シェーディング＋点ハイライト抽出（画面ぼかしなしでエッジを維持）
     this.bloomA.fill(0);
+    this.bloomB.fill(0);
     shadeOpticalIcePass(data, bgData, hImg, mImg, fImg, this.bloomA, this.bloomW, size, bounds, theme, 1);
 
     // Pass 3: 強い点ハイライトのみに極小の冷たいきらめき（タイトブルーム）を添える

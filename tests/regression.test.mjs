@@ -1272,3 +1272,68 @@ test('#33 群青・斜光テーマの追加とガラス屈折・斜光グラデ�
     assert.equal(gallery.getAll()[0].themeId, 'prism');
   });
 });
+
+test('#34 第4回監査の修正8件（斜光ゴースト影防止・図鑑復元同期・雲まかせ整合・UI境界・README）が機能する', () => {
+  // #2: 斜光テーマで大きな結晶を描画したあとリセットしても前回の残留影（ゴースト）が一切出ないこと
+  withMockCanvasDocument(() => {
+    const size = 240;
+    const renderer = new SnowCrystalRenderer(globalThis.document.createElement('canvas'), size);
+    const simLarge = new SnowCrystalSimulation(112);
+    simLarge.reset({ temperature: -22.5, humidity: 60, seed: 22560 });
+    while (!simLarge.isComplete) simLarge.step(16);
+
+    // 先に大きな結晶を描画して maskImg / bloomB に値を残す
+    renderer.setTheme('prism');
+    renderer.renderFast(simLarge);
+
+    // 新しい結晶（step 0）を同じレンダラーで描画したとき、清潔な新規レンダラーと1ピクセルも違わないこと
+    const simFresh = new SnowCrystalSimulation(112);
+    simFresh.reset({ temperature: -14.5, humidity: 76, seed: 14576 });
+    renderer.renderFast(simFresh);
+    const afterReset = new Uint8ClampedArray(renderer.imageData.data);
+
+    const cleanRenderer = new SnowCrystalRenderer(globalThis.document.createElement('canvas'), size);
+    cleanRenderer.setTheme('prism');
+    cleanRenderer.renderFast(simFresh);
+    const cleanExpected = cleanRenderer.imageData.data;
+
+    let diffPixels = 0;
+    for (let i = 0; i < afterReset.length; i += 4) {
+      if (
+        afterReset[i] !== cleanExpected[i] ||
+        afterReset[i + 1] !== cleanExpected[i + 1] ||
+        afterReset[i + 2] !== cleanExpected[i + 2]
+      ) {
+        diffPixels++;
+      }
+    }
+    assert.equal(diffPixels, 0, `リセット後に前結晶の残留影・ブルーム汚染が0pxであること (${diffPixels}px)`);
+  });
+
+  // #1 #3 #4 #5 #7: main.js の状態同期・再生再開・Space除外・スクロール目印復帰
+  const mainJs = fs.readFileSync(path.join(ROOT_DIR, 'src/main.js'), 'utf8');
+  assert.match(
+    mainJs,
+    /startSimulation\(conditions,\s*presetId = null\)[\s\S]*?if \(typeof conditions\?\.autoDriftMode === 'string'\)/
+  );
+  assert.match(mainJs, /tag === 'BUTTON' \|\| tag === 'A' \|\| tag === 'SUMMARY'/);
+  assert.match(mainJs, /closest\('summary, \[role="button"\]'\)/);
+  assert.match(
+    mainJs,
+    /this\.sim\.setAutoDriftMode\('wander'\);[\s\S]*?if \(!this\.isPlaying\) \{\s*this\.isPlaying = true;\s*this\.scheduleLoop\(\);/s
+  );
+  assert.match(mainJs, /if \(!enabled\) \{\s*this\.updateDriftScrollCue\(\);\s*\}/s);
+  assert.match(mainJs, /const nextPresetId =[\s\S]*?'custom'/);
+
+  // #6: 鑑賞モード含むスマホ狭幅で .stage-meta が折り返されること
+  const css = fs.readFileSync(path.join(ROOT_DIR, 'style.css'), 'utf8');
+  assert.match(css, /@media\s*\(max-width:\s*860px\)\s*\{[\s\S]*?\n\s*\.stage-meta\s*\{[^}]*flex-wrap:\s*wrap;/);
+
+  // #8: README.md が全5背景テーマ・雲の旅・ダブルタップ再生成を正しく記載していること
+  const readme = fs.readFileSync(path.join(ROOT_DIR, 'README.md'), 'utf8');
+  for (const theme of BACKDROP_THEMES) {
+    assert.ok(readme.includes(theme.label), `READMEに背景テーマ「${theme.label}」が含まれること`);
+  }
+  assert.match(readme, /雲の旅/);
+  assert.match(readme, /ダブルタップ/);
+});
