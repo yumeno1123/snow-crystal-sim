@@ -3016,3 +3016,111 @@ test('#48 連続おまかせ中の画面スリープ防止（Wake Lock取得・�
   assert.match(mainJs, /this\.wakeLock\.handleVisibilityChange\(false\)/);
   assert.match(mainJs, /pagehide[\s\S]*?this\.wakeLock\.release\(\)/);
 });
+
+test('#49 成長完了時の高精細仕上げ描画（静止Retina最大1024px・完了後自動回転の品質維持・3D高精細テクスチャ保持）が機能する', async () => {
+  const { STILL_3D_QUALITY_CONFIG, compute3DQualityConfig } = await import('../src/renderer3d.js');
+
+  // 1. 静止完了時3D品質設定が標準Tier 0より高解像度（1024px・144ステップ）であること
+  const q0 = compute3DQualityConfig(0);
+  assert.equal(STILL_3D_QUALITY_CONFIG.maxRenderSize, 1024);
+  assert.equal(STILL_3D_QUALITY_CONFIG.marchSteps, 144);
+  assert.equal(STILL_3D_QUALITY_CONFIG.smoothingQuality, 'high');
+  assert.ok(STILL_3D_QUALITY_CONFIG.maxRenderSize > q0.maxRenderSize);
+
+  // 2. 2Dレンダラー：軽量Tier中でも preferFullRes=true でフル解像度3Dテクスチャを返し、キャッシュ再利用＆元のTier維持されること
+  withMockCanvasDocument(() => {
+    const origCreateElement = globalThis.document.createElement;
+    let lastThumbSource = null;
+    globalThis.document.createElement = (tag) => {
+      const el = origCreateElement(tag);
+      const origGetCtx = el.getContext.bind(el);
+      let cachedCtx = null;
+      el.getContext = (type) => {
+        if (cachedCtx) return cachedCtx;
+        const ctx = origGetCtx(type);
+        const origDraw = ctx.drawImage.bind(ctx);
+        ctx.drawImage = (src, ...args) => {
+          if (el.width === 280 && el.height === 280) {
+            lastThumbSource = src;
+          }
+          return origDraw(src, ...args);
+        };
+        cachedCtx = ctx;
+        return ctx;
+      };
+      el.toDataURL = (mime) => `data:${mime || 'image/png'};base64,MOCK`;
+      return el;
+    };
+
+    const canvas = globalThis.document.createElement('canvas');
+    canvas.width = 768;
+    canvas.height = 768;
+    let lastDrawSourceWidth = 0;
+    const canvasCtx = canvas.getContext('2d');
+    const origCanvasDraw = canvasCtx.drawImage.bind(canvasCtx);
+    canvasCtx.drawImage = (src, ...args) => {
+      lastDrawSourceWidth = src?.width || 0;
+      return origCanvasDraw(src, ...args);
+    };
+
+    const renderer = new SnowCrystalRenderer(canvas, 520);
+    const sim = new SnowCrystalSimulation(64);
+    sim.reset({ temperature: -14.5, humidity: 76, seed: 4949 });
+    sim.step(90);
+
+    renderer.setQualityTier(2);
+    const tier2Size = renderer.bufferSize;
+    assert.ok(tier2Size < 520);
+
+    const fullTex1 = renderer.buildSurfaceTextureData(sim, true);
+    assert.equal(fullTex1.size, 520, 'preferFullRes=true で520px表面テクスチャが生成されること');
+    assert.equal(renderer.bufferSize, tier2Size, '生成後も元の軽量bufferSizeが維持されること');
+
+    const fullTex2 = renderer.buildSurfaceTextureData(sim, true);
+    assert.equal(fullTex2.size, 520);
+    assert.equal(fullTex2.version, fullTex1.version, '同一状態ではフル解像度テクスチャをキャッシュ再利用すること');
+
+    // 3. renderHighRes がキャンバス実解像度（768px）で描画し、サムネイルも高精細canvasから取得すること
+    renderer.renderHighRes(sim, 1024);
+    assert.equal(renderer.getQualityTier(), 0);
+    assert.equal(renderer.lastRenderedHighRes, true);
+    assert.equal(lastDrawSourceWidth, 768, 'キャンバス実解像度(768px)で高精細仕上げ描画されること');
+
+    const thumb = renderer.captureThumbnail();
+    assert.ok(thumb.startsWith('data:image/jpeg'));
+    assert.equal(lastThumbSource, canvas, '高精細仕上げ後はcanvasからサムネイルを取得すること');
+
+    renderer.render(sim);
+    assert.equal(renderer.lastRenderedHighRes, false);
+    renderer.captureThumbnail();
+    assert.equal(lastThumbSource, renderer.offscreen, '通常描画後はoffscreenからサムネイルを取得すること');
+
+    // 4. 3Dオーバーライド時、renderHighRes が { highResStill: true } を渡し、失敗時は2D高精細へフォールバックすること
+    let receivedOpts = null;
+    renderer.setRenderOverride((_sim, opts) => {
+      receivedOpts = opts;
+      return true;
+    });
+    renderer.renderHighRes(sim, 1024);
+    assert.deepEqual(receivedOpts, { highResStill: true });
+    assert.equal(renderer.lastRenderedHighRes, true);
+
+    lastDrawSourceWidth = 0;
+    renderer.setRenderOverride(() => false);
+    renderer.renderHighRes(sim, 1024);
+    assert.equal(lastDrawSourceWidth, 768, '3Dオーバーライド失敗時は2D高精細へフォールバックすること');
+  });
+
+  // 5. main.js / renderer3d.js の完了時品質制御契約
+  const mainJs = fs.readFileSync(path.join(ROOT_DIR, 'src/main.js'), 'utf8');
+  const renderer3dJs = fs.readFileSync(path.join(ROOT_DIR, 'src/renderer3d.js'), 'utf8');
+
+  assert.match(renderer3dJs, /clamp\(Math\.round\(finiteOr\(renderOpts\?\.maxRenderSize,\s*720\)\),\s*256,\s*1024\)/);
+  assert.match(mainJs, /STILL_3D_QUALITY_CONFIG/);
+  assert.match(mainJs, /completedSpinTier/);
+  assert.match(mainJs, /recordCompletedSpinTiming\(/);
+  assert.match(mainJs, /canRenderHighResStill\(/);
+  assert.match(mainJs, /renderCrispFinish\(/);
+  assert.match(mainJs, /const isCompletedSpinOnly = !shouldGrow && shouldSpin && this\.sim\.isComplete;/);
+  assert.match(mainJs, /const preferFullSurface = isHighResStill \|\| Boolean\(sim\?\.isComplete\);/);
+});

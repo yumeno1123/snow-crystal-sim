@@ -1,5 +1,5 @@
-import { BACKDROP_THEMES } from './presets.js?v=20261228-39';
-import { computeLightRig, MAX_LIGHT_ELEVATION } from './renderer.js?v=20261228-39';
+import { BACKDROP_THEMES } from './presets.js?v=20261228-40';
+import { computeLightRig, MAX_LIGHT_ELEVATION } from './renderer.js?v=20261228-40';
 
 export const DEFAULT_3D_POSE = Object.freeze({
   rotX: 0.42,
@@ -610,6 +610,12 @@ const QUALITY_3D_CONFIGS = Object.freeze([
   Object.freeze({ maxRenderSize: 360, marchSteps: 56, smoothingQuality: 'low' }),
 ]);
 
+export const STILL_3D_QUALITY_CONFIG = Object.freeze({
+  maxRenderSize: 1024,
+  marchSteps: 144,
+  smoothingQuality: 'high',
+});
+
 export function compute3DQualityConfig(tier = 0) {
   const safeTier = clamp(Math.round(finiteOr(tier, 0)), 0, QUALITY_3D_CONFIGS.length - 1);
   return { ...QUALITY_3D_CONFIGS[safeTier] };
@@ -970,7 +976,7 @@ export class SnowCrystalRenderer3D {
     if (!targetCanvas) return false;
     const cw = Math.max(1, targetCanvas.width || 520);
     const ch = Math.max(1, targetCanvas.height || 520);
-    const maxRenderSize = clamp(Math.round(finiteOr(renderOpts?.maxRenderSize, 720)), 256, 720);
+    const maxRenderSize = clamp(Math.round(finiteOr(renderOpts?.maxRenderSize, 720)), 256, 1024);
     const renderSize = clamp(Math.max(cw, ch), 256, maxRenderSize);
     if (!this.drawInternal(renderSize, surfaceData, theme, null, renderOpts)) {
       return false;

@@ -10,33 +10,34 @@ import {
   describeHumidity,
   createRandomSeed,
   createRandomCondition,
-} from './presets.js?v=20261228-39';
-import { SnowCrystalSimulation } from './simulation.js?v=20261228-39';
-import { SnowCrystalRenderer, MAX_LIGHT_ELEVATION } from './renderer.js?v=20261228-39';
+} from './presets.js?v=20261228-40';
+import { SnowCrystalSimulation } from './simulation.js?v=20261228-40';
+import { SnowCrystalRenderer, MAX_LIGHT_ELEVATION } from './renderer.js?v=20261228-40';
 import {
   SnowCrystalRenderer3D,
   DEFAULT_3D_POSE,
+  STILL_3D_QUALITY_CONFIG,
   quatFromEuler,
   isWebGLSupported,
   compute3DQualityConfig,
-} from './renderer3d.js?v=20261228-39';
-import { CrystalGallery, STORAGE_KEY } from './gallery.js?v=20261228-39';
-import { ConditionDiagram } from './diagram.js?v=20261228-39';
+} from './renderer3d.js?v=20261228-40';
+import { CrystalGallery, STORAGE_KEY } from './gallery.js?v=20261228-40';
+import { ConditionDiagram } from './diagram.js?v=20261228-40';
 import {
   STAMP_STORAGE_KEY,
   getStampById,
   classifyPresetByCondition,
   classifyCrystalStamp,
   StampBook,
-} from './stamps.js?v=20261228-39';
+} from './stamps.js?v=20261228-40';
 import {
   renderStageTriviaView,
   renderStampBookView,
   renderStampDetailView,
   renderGalleryView,
-} from './collection-ui.js?v=20261228-39';
-import { IceSoundEngine, SOUND_STORAGE_KEY } from './sound.js?v=20261228-39';
-import { ScreenWakeLockController } from './wake-lock.js?v=20261228-39';
+} from './collection-ui.js?v=20261228-40';
+import { IceSoundEngine, SOUND_STORAGE_KEY } from './sound.js?v=20261228-40';
+import { ScreenWakeLockController } from './wake-lock.js?v=20261228-40';
 
 const DEFAULT_3D_QUAT = quatFromEuler(
   DEFAULT_3D_POSE.rotX,
@@ -70,6 +71,8 @@ const PERF_CONFIG = {
   upgradeStreak: 24,
   liteThrottleWorkMs: 26,
   liteRenderMinIntervalMs: 42,
+  completedSpinDowngrade: { workMs: 65, emaMs: 75, streak: 4 },
+  highResStillMaxSize: 1024,
 };
 
 const SPEED_LABELS = {
@@ -158,6 +161,15 @@ function formatThemeBackdrop(theme) {
 
 function clamp(v, min, max) {
   return v < min ? min : v > max ? max : v;
+}
+
+function computeNextFrameEma(prevEma, workMs, intervalMs) {
+  const clampedInterval =
+    Number.isFinite(intervalMs) && intervalMs > 0
+      ? Math.min(intervalMs, PERF_CONFIG.maxIntervalSampleMs)
+      : PERF_CONFIG.targetFrameMs;
+  const effectiveMs = Math.max(workMs, clampedInterval);
+  return prevEma * (1 - PERF_CONFIG.emaAlpha) + effectiveMs * PERF_CONFIG.emaAlpha;
 }
 
 function normalizeAngleDeltaDeg(delta) {
@@ -269,9 +281,13 @@ class SnowCrystalApp {
     this.spinPhase = 0;
     this.perfTier = 0;
     this.lastRenderedTier = 0;
+    this.isHighResRendered = false;
     this.emaFrameMs = PERF_CONFIG.targetFrameMs;
     this.perfHeavyStreak = 0;
     this.perfLightStreak = 0;
+    this.completedSpinTier = 0;
+    this.completedSpinEmaMs = PERF_CONFIG.targetFrameMs;
+    this.completedSpinHeavyStreak = 0;
     this.lastLoopRafTime = null;
     this.lastGrowthTime = null;
     this.lastRenderTime = 0;
@@ -726,7 +742,9 @@ class SnowCrystalApp {
       this.canvas.width = size;
       this.canvas.height = size;
       this.renderCurrentFrame();
+      return true;
     }
+    return false;
   }
 
   handleConditionInput(partial) {
@@ -893,6 +911,7 @@ class SnowCrystalApp {
     this.isPlaying = true;
     this.lastGrowthTime = null;
     this.stepCarry = 0;
+    this.resetCompletedSpinPerf();
     this.renderWithQuality(0);
     this.updateStatusUI();
     this.scheduleLoop();
@@ -1272,6 +1291,7 @@ class SnowCrystalApp {
     }
     this.isAutoSpinning = true;
     this.lastSpinTime = null;
+    this.resetCompletedSpinPerf();
     this.updateLightControlsUI();
     this.scheduleLoop();
     this.showToast('自動回転をオンにしました');
@@ -1346,6 +1366,9 @@ class SnowCrystalApp {
     this.tiltOrigin = null;
     this.tiltReceived = false;
     this.updateLightControlsUI();
+    if (!this.canvasDrag && !this.needsAnimationLoop()) {
+      this.ensureCrispRender();
+    }
     if (notify) {
       this.showToast('傾き連動をオフにしました');
     }
@@ -1560,10 +1583,14 @@ class SnowCrystalApp {
     this.updateStatusUI();
   }
 
-  render3DFrame(sim) {
+  render3DFrame(sim, opts = null) {
     if (!this.is3DMode || !this.renderer3d) return false;
-    const quality = compute3DQualityConfig(this.renderer.getQualityTier());
-    const surface = this.renderer.buildSurfaceTextureData(sim);
+    const isHighResStill = Boolean(opts?.highResStill);
+    const quality = isHighResStill
+      ? STILL_3D_QUALITY_CONFIG
+      : compute3DQualityConfig(this.renderer.getQualityTier());
+    const preferFullSurface = isHighResStill || Boolean(sim?.isComplete);
+    const surface = this.renderer.buildSurfaceTextureData(sim, preferFullSurface);
     const ok = this.renderer3d.renderToCanvas(this.canvas, surface, this.renderer.theme, quality);
     if (!ok) {
       this.fallbackTo2D(WEBGL_LOST_MSG);
@@ -1615,7 +1642,7 @@ class SnowCrystalApp {
       this.tiltOrigin = null;
     }
     this.is3DMode = true;
-    this.renderer.setRenderOverride((sim) => this.render3DFrame(sim));
+    this.renderer.setRenderOverride((sim, opts) => this.render3DFrame(sim, opts));
     this.updateLightControlsUI();
     this.renderCurrentFrame();
     if (this.is3DMode) {
@@ -1744,10 +1771,14 @@ class SnowCrystalApp {
     this.poseRenderRafId = window.requestAnimationFrame(() => {
       this.poseRenderRafId = null;
       if (this.isExporting || document.hidden) return;
+      if (this.canRenderHighResStill()) {
+        this.renderCrispFinish();
+        return;
+      }
       const start = performance.now();
-      const tier = this.canvasDrag ? this.perfTier : 0;
+      const tier = this.canvasDrag ? this.getActivePerfTier() : 0;
       this.renderWithQuality(tier);
-      if (this.canvasDrag) {
+      if (this.canvasDrag && !this.sim.isComplete) {
         this.recordFrameTiming(performance.now() - start, PERF_CONFIG.targetFrameMs);
       }
     });
@@ -1788,8 +1819,10 @@ class SnowCrystalApp {
     document.body.classList.toggle('focus-mode', enabled);
     window.requestAnimationFrame(() => {
       if (this.isExporting) return;
-      this.resizeCanvas();
-      this.renderCurrentFrame();
+      const resized = this.resizeCanvas();
+      if (!resized) {
+        this.renderCurrentFrame();
+      }
       if (!enabled) {
         this.updateDriftScrollCue();
       }
@@ -2237,8 +2270,8 @@ class SnowCrystalApp {
         }
         this.isExporting = false;
         this.setExportControlsDisabled(false);
-        this.resizeCanvas();
-        if (exportIn3D && this.is3DMode) {
+        const resized = this.resizeCanvas();
+        if (!resized && exportIn3D && this.is3DMode) {
           this.renderCurrentFrame();
         }
         if (this.needsAnimationLoop()) {
@@ -2306,20 +2339,72 @@ class SnowCrystalApp {
     document.body.classList.toggle('perf-lite', this.perfTier >= 2);
   }
 
+  resetCompletedSpinPerf() {
+    this.completedSpinTier = 0;
+    this.completedSpinEmaMs = PERF_CONFIG.targetFrameMs;
+    this.completedSpinHeavyStreak = 0;
+  }
+
+  canRenderHighResStill() {
+    return (
+      this.sim.isComplete &&
+      !this.needsAnimationLoop() &&
+      !this.canvasDrag &&
+      !this.isTiltEnabled
+    );
+  }
+
+  getActivePerfTier() {
+    return this.sim.isComplete ? this.completedSpinTier : this.perfTier;
+  }
+
   renderWithQuality(tier = 0) {
     const safeTier = clamp(Math.round(tier), 0, 2);
     this.renderer.setQualityTier(safeTier);
     this.lastRenderedTier = safeTier;
+    this.isHighResRendered = false;
     this.renderer.render(this.sim);
   }
 
+  renderCrispFinish() {
+    this.lastRenderedTier = 0;
+    this.isHighResRendered = true;
+    this.renderer.renderHighRes(this.sim, PERF_CONFIG.highResStillMaxSize);
+  }
+
   renderCurrentFrame() {
-    this.renderWithQuality(this.needsAnimationLoop() ? this.perfTier : 0);
+    if (this.canRenderHighResStill()) {
+      this.renderCrispFinish();
+      return;
+    }
+    this.renderWithQuality(this.needsAnimationLoop() ? this.getActivePerfTier() : 0);
   }
 
   ensureCrispRender() {
+    if (this.canRenderHighResStill()) {
+      if (!this.isHighResRendered || this.lastRenderedTier > 0) {
+        this.renderCrispFinish();
+      }
+      return;
+    }
     if (this.lastRenderedTier > 0) {
       this.renderWithQuality(0);
+    }
+  }
+
+  recordCompletedSpinTiming(workMs, intervalMs) {
+    if (this.completedSpinTier >= 1) return;
+    this.completedSpinEmaMs = computeNextFrameEma(this.completedSpinEmaMs, workMs, intervalMs);
+
+    const rule = PERF_CONFIG.completedSpinDowngrade;
+    if (workMs >= rule.workMs || this.completedSpinEmaMs >= rule.emaMs) {
+      this.completedSpinHeavyStreak += 1;
+      if (this.completedSpinHeavyStreak >= rule.streak) {
+        this.completedSpinTier = 1;
+        this.completedSpinHeavyStreak = 0;
+      }
+    } else {
+      this.completedSpinHeavyStreak = 0;
     }
   }
 
@@ -2330,13 +2415,7 @@ class SnowCrystalApp {
   }
 
   recordFrameTiming(workMs, intervalMs) {
-    const clampedInterval =
-      Number.isFinite(intervalMs) && intervalMs > 0
-        ? Math.min(intervalMs, PERF_CONFIG.maxIntervalSampleMs)
-        : PERF_CONFIG.targetFrameMs;
-    const effectiveMs = Math.max(workMs, clampedInterval);
-    this.emaFrameMs =
-      this.emaFrameMs * (1 - PERF_CONFIG.emaAlpha) + effectiveMs * PERF_CONFIG.emaAlpha;
+    this.emaFrameMs = computeNextFrameEma(this.emaFrameMs, workMs, intervalMs);
     this.lastRenderWorkMs = workMs;
 
     const downRule = PERF_CONFIG.downgradeThresholds[this.perfTier];
@@ -2489,19 +2568,31 @@ class SnowCrystalApp {
       }
 
       const justCompleted = shouldGrow && this.sim.isComplete;
+      const isCompletedSpinOnly = !shouldGrow && shouldSpin && this.sim.isComplete;
       const shouldThrottleRender =
         !justCompleted &&
+        !isCompletedSpinOnly &&
         !this.canvasDrag &&
         this.perfTier >= 2 &&
         this.lastRenderWorkMs >= PERF_CONFIG.liteThrottleWorkMs &&
         now - this.lastRenderTime < PERF_CONFIG.liteRenderMinIntervalMs;
 
-      if (!shouldThrottleRender) {
-        const renderTier = justCompleted ? 0 : this.perfTier;
+      if (justCompleted) {
+        this.resetCompletedSpinPerf();
+        if (this.canRenderHighResStill()) {
+          this.renderCrispFinish();
+        } else {
+          this.renderWithQuality(0);
+        }
+        this.lastRenderTime = now;
+      } else if (!shouldThrottleRender) {
+        const renderTier = isCompletedSpinOnly ? this.completedSpinTier : this.perfTier;
         this.renderWithQuality(renderTier);
         this.lastRenderTime = now;
         const workMs = performance.now() - frameStart;
-        if (!justCompleted) {
+        if (isCompletedSpinOnly) {
+          this.recordCompletedSpinTiming(workMs, intervalMs);
+        } else {
           this.recordFrameTiming(workMs, intervalMs);
         }
       }
