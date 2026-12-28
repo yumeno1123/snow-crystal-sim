@@ -10,31 +10,31 @@ import {
   describeHumidity,
   createRandomSeed,
   createRandomCondition,
-} from './presets.js?v=20261228-35';
-import { SnowCrystalSimulation } from './simulation.js?v=20261228-35';
-import { SnowCrystalRenderer, MAX_LIGHT_ELEVATION } from './renderer.js?v=20261228-35';
+} from './presets.js?v=20261228-36';
+import { SnowCrystalSimulation } from './simulation.js?v=20261228-36';
+import { SnowCrystalRenderer, MAX_LIGHT_ELEVATION } from './renderer.js?v=20261228-36';
 import {
   SnowCrystalRenderer3D,
   DEFAULT_3D_POSE,
   quatFromEuler,
   isWebGLSupported,
-} from './renderer3d.js?v=20261228-35';
-import { CrystalGallery, STORAGE_KEY } from './gallery.js?v=20261228-35';
-import { ConditionDiagram } from './diagram.js?v=20261228-35';
+} from './renderer3d.js?v=20261228-36';
+import { CrystalGallery, STORAGE_KEY } from './gallery.js?v=20261228-36';
+import { ConditionDiagram } from './diagram.js?v=20261228-36';
 import {
   STAMP_STORAGE_KEY,
   getStampById,
   classifyPresetByCondition,
   classifyCrystalStamp,
   StampBook,
-} from './stamps.js?v=20261228-35';
+} from './stamps.js?v=20261228-36';
 import {
   renderStageTriviaView,
   renderStampBookView,
   renderStampDetailView,
   renderGalleryView,
-} from './collection-ui.js?v=20261228-35';
-import { IceSoundEngine, SOUND_STORAGE_KEY } from './sound.js?v=20261228-35';
+} from './collection-ui.js?v=20261228-36';
+import { IceSoundEngine, SOUND_STORAGE_KEY } from './sound.js?v=20261228-36';
 
 const DEFAULT_3D_QUAT = quatFromEuler(
   DEFAULT_3D_POSE.rotX,
@@ -66,7 +66,7 @@ const DOUBLE_TAP_WINDOW_MS = 360;
 const DOUBLE_TAP_MAX_DIST = 28;
 const TILT_FALLBACK_TIMEOUT_MS = 1800;
 const TILT_UNAVAILABLE_MSG =
-  'この環境では傾きセンサーを使えません（なぞり操作やきらめき回転でお楽しみください）';
+  'この環境では傾きセンサーを使えません（なぞり操作や自動回転でお楽しみください）';
 const WEBGL_UNAVAILABLE_MSG =
   'お使いのブラウザでは3D立体表示に対応していないため、2D表示のままお楽しみいただけます';
 const WEBGL_LOST_MSG =
@@ -1210,7 +1210,7 @@ class SnowCrystalApp {
     if (this.isAutoSpinning) {
       this.stopAutoSpin();
       this.updateLightControlsUI();
-      this.showToast('きらめき回転を止めました');
+      this.showToast('自動回転を止めました');
       return;
     }
 
@@ -1221,7 +1221,7 @@ class SnowCrystalApp {
     this.lastSpinTime = null;
     this.updateLightControlsUI();
     this.scheduleLoop();
-    this.showToast('きらめき回転をオンにしました');
+    this.showToast('自動回転をオンにしました');
   }
 
   async toggleTiltSensor() {
@@ -1241,7 +1241,7 @@ class SnowCrystalApp {
       try {
         const permission = await window.DeviceOrientationEvent.requestPermission();
         if (permission !== 'granted') {
-          this.showToast('傾きセンサーの許可が得られませんでした（なぞり操作やきらめき回転でお楽しみください）');
+          this.showToast('傾きセンサーの許可が得られませんでした（なぞり操作や自動回転でお楽しみください）');
           return;
         }
       } catch {

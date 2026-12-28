@@ -1964,7 +1964,9 @@ test('#40 3D立体プレビュー（2D/3D切替・クォータニオン回転・
   const mainJs = fs.readFileSync(path.join(ROOT_DIR, 'src/main.js'), 'utf8');
   const renderer3dJs = fs.readFileSync(path.join(ROOT_DIR, 'src/renderer3d.js'), 'utf8');
 
-  assert.match(html, /class="light-bar-actions"[\s\S]*?id="btn-toggle-3d"[\s\S]*?3D立体/);
+  assert.match(html, /class="canvas-frame"[\s\S]*?id="btn-toggle-3d"[^>]*class="canvas-3d-btn"[\s\S]*?3D立体/);
+  assert.match(css, /\.canvas-3d-btn\s*\{[^}]*bottom:\s*10px;[^}]*left:\s*10px;/s);
+  assert.match(css, /body\.focus-mode\s+\.canvas-expand-btn,\s*\nbody\.focus-mode\s+\.canvas-3d-btn\s*\{[^}]*display:\s*none;/s);
   assert.match(html, /id="focus-btn-3d"/);
   assert.match(html, /id="light-bar-hint"/);
   assert.match(css, /#crystal-canvas\.is-3d\s*\{[^}]*touch-action:\s*none;/s);
@@ -2048,15 +2050,16 @@ test('#42 ボタン全面整理（R1〜R6：ラベル統一・操作3ボタン�
   assert.match(mainJs, /closeSaveMenus\(\)/);
   assert.match(css, /body:not\(\.focus-mode\)\s+\.action-bar\s*\{[^}]*grid-template-columns:/s);
 
-  // R3: プレビュー下バーを3チップ厳選（傾き連動はくわしく設定内へ移動）
+  // R3: 2D/3D切替はプレビュー左下へ配置、プレビュー下バーは連続おまかせを左端に3チップ厳選（自動回転・サウンド）
   const lightBarSection = html.slice(
     html.indexOf('id="light-bar-actions"'),
     html.indexOf('id="light-bar-hint"')
   );
-  assert.match(lightBarSection, /id="btn-toggle-3d"/);
-  assert.match(lightBarSection, /id="btn-auto-spin"/);
-  assert.match(lightBarSection, /id="btn-slideshow"/);
+  assert.equal(lightBarSection.includes('id="btn-toggle-3d"'), false);
+  assert.match(lightBarSection, /id="btn-slideshow"[\s\S]*?連続おまかせ[\s\S]*?id="btn-auto-spin"[\s\S]*?自動回転[\s\S]*?id="btn-sound"/);
   assert.equal(lightBarSection.includes('id="btn-tilt-sensor"'), false);
+  assert.equal(html.includes('きらめき回転'), false);
+  assert.equal(mainJs.includes('きらめき回転'), false);
   assert.match(html, /id="panel-advanced"[\s\S]*?id="tilt-setting-row"[\s\S]*?id="btn-tilt-sensor"/);
 
   // R4 (案A): 右パネル折りたたみ2段＋現在値サマリー同期

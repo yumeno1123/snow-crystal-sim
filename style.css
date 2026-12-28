@@ -473,11 +473,10 @@ body.focus-mode #crystal-canvas {
   touch-action: none;
 }
 
-/* プレビュー右上の控えめな全画面ボタン */
-.canvas-expand-btn {
+/* プレビュー右上の全画面ボタン＆左下の2D/3D切替ボタン */
+.canvas-expand-btn,
+.canvas-3d-btn {
   position: absolute;
-  top: 10px;
-  right: 10px;
   z-index: 6;
   display: inline-flex;
   align-items: center;
@@ -493,16 +492,42 @@ body.focus-mode #crystal-canvas {
   font-size: 0.75rem;
   font-weight: 500;
   cursor: pointer;
-  transition: background-color 0.16s ease, border-color 0.16s ease, color 0.16s ease;
+  white-space: nowrap;
+  transition: background-color 0.16s ease, border-color 0.16s ease, color 0.16s ease, opacity 0.16s ease;
 }
 
-.canvas-expand-btn:hover {
+.canvas-expand-btn {
+  top: 10px;
+  right: 10px;
+}
+
+.canvas-3d-btn {
+  bottom: 10px;
+  left: 10px;
+}
+
+.canvas-expand-btn:hover,
+.canvas-3d-btn:hover:not(:disabled) {
   background: rgba(14, 24, 42, 0.86);
   border-color: var(--border-strong);
   color: var(--text-primary);
 }
 
-body.focus-mode .canvas-expand-btn {
+.canvas-3d-btn:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
+.canvas-3d-btn.is-active {
+  border-color: var(--border-strong);
+  background: rgba(16, 36, 62, 0.86);
+  color: var(--accent);
+  font-weight: 600;
+  box-shadow: 0 0 0 1px rgba(154, 212, 255, 0.18);
+}
+
+body.focus-mode .canvas-expand-btn,
+body.focus-mode .canvas-3d-btn {
   display: none;
 }
 
