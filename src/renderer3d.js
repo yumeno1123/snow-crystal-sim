@@ -1,5 +1,5 @@
-import { BACKDROP_THEMES } from './presets.js?v=20261228-26';
-import { computeLightRig, MAX_LIGHT_ELEVATION } from './renderer.js?v=20261228-26';
+import { BACKDROP_THEMES } from './presets.js?v=20261228-28';
+import { computeLightRig, MAX_LIGHT_ELEVATION } from './renderer.js?v=20261228-28';
 
 export const DEFAULT_3D_POSE = Object.freeze({
   rotX: 0.42,
@@ -63,6 +63,7 @@ uniform float uBevelK;
 const float MASK_CUT = 0.34;
 const float XY_SCALE = 0.14;
 const float TERRACE_FREQ = 25.13274; // 4段の底面テラス（4 * 2π）
+const float MIN_HALF_THICK = 0.012;
 
 float hashGrain(vec2 p) {
   float h = fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453123);
@@ -127,7 +128,7 @@ float sMax(float a, float b, float k) {
 
 float evalHalfHeight(vec3 surf) {
   float rim = smoothstep(0.28, 0.64, surf.g);
-  float baseThick = mix(uBaseRatio * 0.78, uBaseRatio, rim);
+  float baseThick = mix(uBaseRatio * 0.86, uBaseRatio, rim);
   float rawH = clamp((surf.r - 0.08) / 0.92, 0.0, 1.0);
   float sculptedH = rawH * mix(0.80, 1.0, rawH);
   // 結晶の底面テラス（分子層の段差）を滑らかで微分可能な波形で付与
@@ -183,7 +184,7 @@ vec3 computeLocalNormal(
   float avgFine = 0.25 * (hL + hR + hD + hU);
   float avgMed = 0.25 * (mhL + mhR + mhD + mhU);
   float lap = (halfHHit - avgFine) * 0.58 + (halfHHit - avgMed) * 0.42;
-  float normScale = 1.0 / max(0.02, uHalfThick);
+  float normScale = 1.0 / max(MIN_HALF_THICK, uHalfThick);
   float faceWeight = 1.0 - sideWeight;
   cavity = clamp(-lap * normScale * 7.8, 0.0, 1.0) * faceWeight;
   ridge = clamp(lap * normScale * 8.6, 0.0, 1.0) * faceWeight;
@@ -191,8 +192,8 @@ vec3 computeLocalNormal(
   float dmdx = ((sR.g - sL.g) * inv2Fine) * 0.55 + ((mR.g - mL.g) * inv2Med) * 0.45;
   float dmdy = ((sU.g - sD.g) * inv2Fine) * 0.55 + ((mU.g - mD.g) * inv2Med) * 0.45;
 
-  float smoothSignZ = clamp(hitP.z / 0.008, -1.0, 1.0);
-  vec3 faceRaw = vec3(-dhdx * 2.45, -dhdy * 2.45, smoothSignZ);
+  float smoothSignZ = clamp(hitP.z / 0.0025, -1.0, 1.0);
+  vec3 faceRaw = vec3(-dhdx * 8.4, -dhdy * 8.4, smoothSignZ);
   float faceLen = length(faceRaw);
   vec3 nFace = faceLen > 1e-4 ? (faceRaw / faceLen) : vec3(0.0, 0.0, hitP.z >= 0.0 ? 1.0 : -1.0);
 
@@ -215,7 +216,7 @@ float evalReliefShadow(vec3 hitP, vec3 lLight, float sideWeight) {
   float occ = 0.0;
   for (int k = 1; k <= 4; k++) {
     float fk = float(k);
-    float dist = fk * fk * 0.011 + fk * 0.014;
+    float dist = fk * fk * 0.0045 + fk * 0.0065;
     vec3 sp = hitP + lLight * dist;
     vec3 ss = sampleSurface(sp.xy);
     if (ss.g <= MASK_CUT) {
@@ -240,11 +241,12 @@ void main() {
   vec3 lro = uInvRot * ro;
   vec3 lrd = uInvRot * rd;
 
+  float boxZ = uHalfThick + 0.003;
   vec2 boxHit = intersectBox(
     lro,
     lrd,
-    vec3(-1.01, -1.01, -uHalfThick - 0.006),
-    vec3(1.01, 1.01, uHalfThick + 0.006)
+    vec3(-1.01, -1.01, -boxZ),
+    vec3(1.01, 1.01, boxZ)
   );
 
   if (boxHit.x > boxHit.y || boxHit.y < 0.0) {
@@ -256,7 +258,7 @@ void main() {
   float tEnd = boxHit.y;
   float span = max(0.0001, tEnd - tStart);
 
-  const int MARCH_STEPS = 112;
+  const int MARCH_STEPS = 144;
   float dt = span / float(MARCH_STEPS);
 
   bool hit = false;
@@ -335,7 +337,7 @@ void main() {
   vec3 lLight1 = normalize(uInvRot * uL1);
   float reliefShadow = evalReliefShadow(hitP, lLight1, sideWeightHit);
 
-  float localThick = clamp(halfHHit / max(0.04, uHalfThick), 0.0, 1.0);
+  float localThick = clamp(halfHHit / max(MIN_HALF_THICK, uHalfThick), 0.0, 1.0);
   float slopeMag = clamp(length(nLocal.xy), 0.0, 1.0);
   float faceSlope = slopeMag * (1.0 - sideWeightHit);
   float sideRim = max(sideWeightHit, 1.0 - smoothstep(0.32, 0.72, mVal));
@@ -345,8 +347,8 @@ void main() {
   vec3 nLocalFace = dot(nLocal, -lrd) < 0.0 ? -nLocal : nLocal;
   vec3 lRefract = refract(lrd, nLocalFace, 1.0 / 1.31);
   float faceCross = (abs(hitP.z) + halfHHit) / max(0.36, abs(lRefract.z));
-  float sideCross = uHalfThick * 1.65;
-  float travelDist = clamp(mix(faceCross, sideCross, sideWeightHit), 0.04, 0.62);
+  float sideCross = uHalfThick * 2.5;
+  float travelDist = clamp(mix(faceCross, sideCross, sideWeightHit), 0.015, 0.24);
 
   vec3 backP = hitP + lRefract * travelDist;
   vec3 backSurf = sampleSurface(backP.xy);
@@ -376,7 +378,7 @@ void main() {
   refractedBg.b = evalBackdrop(clamp(vUv - refractShift * 0.91, vec2(-1.0), vec2(1.0))).b;
 
   // ビール・ランバート則による氷の厚み吸収（厚い中心や角板ほど澄んだ氷青の奥行きが出る）
-  float optDepth = clamp(travelDist * (0.52 + 0.58 * backSurf.g) * (0.85 + 0.75 * uHalfThick), 0.0, 0.55);
+  float optDepth = clamp(travelDist * (1.45 + 1.15 * backSurf.g) * (0.95 + 3.8 * uHalfThick), 0.0, 0.48);
   vec3 absorption = exp(-optDepth * vec3(1.18, 0.52, 0.14) * (1.0 - 0.38 * uBgMode));
   vec3 iceCol = refractedBg * absorption;
 
@@ -570,14 +572,14 @@ export function computeCrystal3DProfile(temperature = -14.5, humidity = 76) {
   const needleBand = Math.exp(-Math.pow((t + 7.5) / 2.6, 2));
 
   const halfThick = clamp(
-    0.112 + dryness * 0.072 + warmPlate * 0.032 + coldPlate * 0.042 + needleBand * 0.024,
-    0.11,
-    0.22
+    0.026 + dryness * 0.018 + warmPlate * 0.008 + coldPlate * 0.011 + needleBand * 0.006,
+    0.025,
+    0.055
   );
   const plateFactor = clamp(dryness * 0.55 + warmPlate * 0.35 + coldPlate * 0.45, 0, 1);
   const baseRatio = clamp(0.24 + plateFactor * 0.14, 0.22, 0.4);
   const terraceStrength = clamp(0.1 + plateFactor * 0.22, 0.1, 0.32);
-  const bevelK = clamp(0.013 + (halfThick - 0.11) * 0.075, 0.013, 0.021);
+  const bevelK = clamp(halfThick * 0.115, 0.003, 0.0065);
 
   return {
     halfThick,

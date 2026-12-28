@@ -1874,7 +1874,7 @@ test('#40 3D立体プレビュー（2D/3D切替・クォータニオン回転・
   assert.ok(dendriteProf.halfThick > fernProf.halfThick, '樹枝状は羊歯状より厚いこと');
   assert.ok(plateProf.terraceStrength > fernProf.terraceStrength, '六角板は底面テラス段差がより強いこと');
   assert.ok(
-    fallbackProf.halfThick >= 0.11 && fallbackProf.halfThick <= 0.22 && fallbackProf.bevelK >= 0.013,
+    fallbackProf.halfThick >= 0.025 && fallbackProf.halfThick <= 0.055 && fallbackProf.bevelK >= 0.003,
     '異常値入力でも安全な既定プロファイルに収まること'
   );
 
