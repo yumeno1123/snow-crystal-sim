@@ -107,9 +107,25 @@ export function getAutoDriftMode(modeId) {
   return AUTO_DRIFT_MODES.find((m) => m.id === modeId) || AUTO_DRIFT_MODES[0];
 }
 
+function hasCourseWaypoints(mode) {
+  return Array.isArray(mode?.waypoints) && mode.waypoints.length >= 2;
+}
+
 export function isCourseAutoDriftMode(modeId) {
-  const mode = getAutoDriftMode(modeId);
-  return Array.isArray(mode.waypoints) && mode.waypoints.length >= 2;
+  return hasCourseWaypoints(getAutoDriftMode(modeId));
+}
+
+export const COURSE_DRIFT_MODES = AUTO_DRIFT_MODES.filter(hasCourseWaypoints);
+
+export function pickNextSlideshowStep(stepIndex, courseOrder = COURSE_DRIFT_MODES) {
+  const safeIndex = Math.max(0, Math.floor(Number(stepIndex) || 0));
+  const courses =
+    Array.isArray(courseOrder) && courseOrder.length > 0 ? courseOrder : COURSE_DRIFT_MODES;
+  if (safeIndex % 3 === 2 && courses.length > 0) {
+    const courseIdx = Math.floor(safeIndex / 3) % courses.length;
+    return { kind: 'course', mode: courses[courseIdx] };
+  }
+  return { kind: 'random', mode: getAutoDriftMode('wander') };
 }
 
 export const BACKDROP_THEMES = [

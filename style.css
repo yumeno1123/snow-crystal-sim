@@ -295,6 +295,17 @@ input {
   touch-action: pan-y;
   user-select: none;
   -webkit-user-select: none;
+  transition: opacity 0.35s ease;
+}
+
+#crystal-canvas.is-fading {
+  opacity: 0;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  #crystal-canvas {
+    transition: none;
+  }
 }
 
 #crystal-canvas.is-dragging {
@@ -1187,6 +1198,7 @@ body.focus-mode .light-bar {
   border: 1px solid var(--border-subtle);
   backdrop-filter: blur(8px);
   justify-content: center;
+  width: max-content;
   max-width: calc(100% - 20px);
 }
 
@@ -1328,9 +1340,9 @@ body.focus-mode .toast {
     gap: 4px 8px;
   }
 
-  body:not(.focus-mode) .light-chip {
+  .light-chip {
     min-height: 32px;
-    padding: 4px 11px;
+    padding: 4px 10px;
     font-size: 0.76rem;
   }
 

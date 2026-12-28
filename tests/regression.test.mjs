@@ -4,7 +4,14 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
-import { PRESETS, AUTO_DRIFT_MODES, BACKDROP_THEMES, getAutoDriftMode } from '../src/presets.js';
+import {
+  PRESETS,
+  AUTO_DRIFT_MODES,
+  COURSE_DRIFT_MODES,
+  BACKDROP_THEMES,
+  getAutoDriftMode,
+  pickNextSlideshowStep,
+} from '../src/presets.js';
 import { SnowCrystalSimulation } from '../src/simulation.js';
 import { SnowCrystalRenderer, computeLightRig } from '../src/renderer.js';
 import { CrystalGallery, STORAGE_KEY, isSafeThumbnailUrl } from '../src/gallery.js';
@@ -1479,4 +1486,60 @@ test('#36 光・回転鑑賞（背景固定の鋭利な回転・光ベクトル�
   assert.match(mainJs, /const exportPose = this\.renderer\.getViewPose\(\);/);
   assert.match(mainJs, /exportHighResPngBlob\(this\.sim,\s*1400,\s*exportPose\)/);
   assert.match(mainJs, /document\.addEventListener\('visibilitychange'/);
+});
+
+test('#37 自動鑑賞（エンドレス雪結晶スライドショー）の巡回・余韻停止・スマホ1行表示・例外処理が整っている', () => {
+  // 1. 巡回プログラム：一期一会2回 → 雲の旅コース1回 のペースで全3コースが重複なく巡ること
+  assert.equal(COURSE_DRIFT_MODES.length, 3);
+  const steps = Array.from({ length: 9 }, (_, i) => pickNextSlideshowStep(i, COURSE_DRIFT_MODES));
+  assert.deepEqual(
+    steps.map((s) => s.kind),
+    ['random', 'random', 'course', 'random', 'random', 'course', 'random', 'random', 'course']
+  );
+  assert.deepEqual(
+    steps.filter((s) => s.kind === 'course').map((s) => s.mode.id),
+    COURSE_DRIFT_MODES.map((m) => m.id)
+  );
+  // 異常値でも安全にフォールバックすること
+  assert.equal(pickNextSlideshowStep(-3).kind, 'random');
+  assert.equal(pickNextSlideshowStep(NaN).kind, 'random');
+
+  // 2. HTML / CSS：ボタン配置・フェード・鑑賞モード幅・スマホ3ボタン1行収まり
+  const html = fs.readFileSync(path.join(ROOT_DIR, 'index.html'), 'utf8');
+  const css = fs.readFileSync(path.join(ROOT_DIR, 'style.css'), 'utf8');
+  const mainJs = fs.readFileSync(path.join(ROOT_DIR, 'src/main.js'), 'utf8');
+
+  assert.match(html, /class="light-bar-actions"[\s\S]*?id="btn-slideshow"[\s\S]*?自動鑑賞/);
+  assert.match(css, /#crystal-canvas\.is-fading\s*\{[^}]*opacity:\s*0;/s);
+  assert.match(
+    css,
+    /@media\s*\(prefers-reduced-motion:\s*reduce\)\s*\{[^}]*#crystal-canvas\s*\{[^}]*transition:\s*none;/s
+  );
+  assert.match(css, /body\.focus-mode\s+\.light-bar\s*\{[^}]*width:\s*max-content;/s);
+  assert.match(
+    css,
+    /@media\s*\(max-width:\s*860px\)\s*\{[\s\S]*?\n\s*\.light-chip\s*\{[^}]*min-height:\s*32px;/
+  );
+
+  // 3. 状態連携・例外処理（完成余韻中の停止・なぞり一時停止・タブ非表示・PNG保存後再開・背景なじみ）
+  assert.match(mainJs, /成長完了 · まもなく次へ/);
+  assert.match(
+    mainJs,
+    /if\s*\(this\.sim\.isComplete\)\s*\{\s*if\s*\(this\.isSlideshowActive\)\s*\{\s*this\.stopSlideshow\(false\);/s
+  );
+  assert.match(mainJs, /if\s*\(this\.isSlideshowActive\)\s*\{\s*this\.clearSlideshowTimers\(\);\s*\}/s);
+  assert.match(
+    mainJs,
+    /cancelCanvasDrag\(\)[\s\S]*?this\.scheduleSlideshowAdvance\(SLIDESHOW_CONFIG\.resumeDwellMs\)/
+  );
+  assert.match(
+    mainJs,
+    /document\.addEventListener\('visibilitychange'[\s\S]*?this\.clearSlideshowTimers\(\)[\s\S]*?this\.scheduleSlideshowAdvance\(SLIDESHOW_CONFIG\.resumeDwellMs\)/
+  );
+  assert.match(
+    mainJs,
+    /exportPng\(\)[\s\S]*?this\.clearSlideshowTimers\(\)[\s\S]*?finally[\s\S]*?this\.scheduleSlideshowAdvance\(SLIDESHOW_CONFIG\.resumeDwellMs\)/
+  );
+  assert.match(mainJs, /syncCanvasFrameBackdrop\(themeId\)/);
+  assert.match(mainJs, /resumeAutoDrift\(\)\s*\{\s*if\s*\(this\.isExporting\)\s*return;\s*this\.stopSlideshow\(false\);/s);
 });
