@@ -3611,3 +3611,194 @@ test('#51 フレッシュ視点隠れバグ監査の修正7件（GPU復帰FBO再
   assert.match(readme, /gpu-shaders\.js/);
   assert.match(readme, /wake-lock\.js/);
 });
+
+test('#52 隠れバグ監査（第4回）の全4件の回帰防止（タブ復帰再描画・図鑑コース整合・FBO非対応2D維持・書き出し中スライダーロック）', async () => {
+  const { SnowCrystalRenderer3D } = await import('../src/renderer3d.js');
+  const { classifyCrystalStamp } = await import('../src/stamps.js');
+
+  // 1. FBO非対応WebGL端末でも3Dベイク失敗後に2D GPU描画が正常継続できること
+  await withMockCanvasDocument(() => {
+    const glCanvas = globalThis.document.createElement('canvas');
+    glCanvas.width = 600;
+    glCanvas.height = 600;
+    let draw2DCalls = 0;
+
+    const fakeGl = {
+      VERTEX_SHADER: 0x8b31,
+      FRAGMENT_SHADER: 0x8b30,
+      COMPILE_STATUS: 0x8b81,
+      LINK_STATUS: 0x8b82,
+      ARRAY_BUFFER: 0x8892,
+      STATIC_DRAW: 0x88e4,
+      TEXTURE_2D: 0x0de1,
+      TEXTURE0: 0x84c0,
+      TEXTURE_WRAP_S: 0x2802,
+      TEXTURE_WRAP_T: 0x2803,
+      TEXTURE_MIN_FILTER: 0x2801,
+      TEXTURE_MAG_FILTER: 0x2800,
+      CLAMP_TO_EDGE: 0x812f,
+      LINEAR: 0x2601,
+      NEAREST: 0x2600,
+      RGBA: 0x1908,
+      UNSIGNED_BYTE: 0x1401,
+      UNPACK_ALIGNMENT: 0x0cf5,
+      UNPACK_FLIP_Y_WEBGL: 0x9240,
+      FLOAT: 0x1406,
+      TRIANGLE_STRIP: 0x0005,
+      FRAMEBUFFER: 0x8d40,
+      COLOR_ATTACHMENT0: 0x8ce0,
+      FRAMEBUFFER_COMPLETE: 0x8cd5,
+      MAX_TEXTURE_SIZE: 0x0d33,
+      MAX_VIEWPORT_DIMS: 0x0d3a,
+      MAX_RENDERBUFFER_SIZE: 0x84e8,
+      isContextLost: () => false,
+      createShader: () => ({}),
+      shaderSource: () => {},
+      compileShader: () => {},
+      getShaderParameter: () => true,
+      createProgram: () => ({}),
+      attachShader: () => {},
+      linkProgram: () => {},
+      getProgramParameter: () => true,
+      deleteShader: () => {},
+      deleteProgram: () => {},
+      getAttribLocation: () => 0,
+      getUniformLocation: () => ({}),
+      createBuffer: () => ({}),
+      bindBuffer: () => {},
+      bufferData: () => {},
+      deleteBuffer: () => {},
+      createTexture: () => ({}),
+      activeTexture: () => {},
+      bindTexture: () => {},
+      texParameteri: () => {},
+      pixelStorei: () => {},
+      texImage2D: () => {},
+      texSubImage2D: () => {},
+      deleteTexture: () => {},
+      createFramebuffer: () => ({}),
+      bindFramebuffer: () => {},
+      framebufferTexture2D: () => {},
+      // 3D表面ベイク用FBOのみ非対応を模擬
+      checkFramebufferStatus: () => 0,
+      deleteFramebuffer: () => {},
+      getParameter: (p) => (p === 0x0d3a ? [4096, 4096] : 4096),
+      viewport: () => {},
+      useProgram: () => {},
+      enableVertexAttribArray: () => {},
+      vertexAttribPointer: () => {},
+      uniform1i: () => {},
+      uniform1f: () => {},
+      uniform2f: () => {},
+      uniform3f: () => {},
+      uniform3fv: () => {},
+      uniformMatrix3fv: () => {},
+      drawArrays: () => {
+        draw2DCalls++;
+      },
+      finish: () => {},
+    };
+    glCanvas.addEventListener = () => {};
+    glCanvas.getContext = (type) => (type === 'webgl2' || type === 'webgl' ? fakeGl : null);
+
+    const sim = new SnowCrystalSimulation(48);
+    sim.reset({ temperature: -14.5, humidity: 76, seed: 5252 });
+    sim.step(60);
+    const canvas2d = globalThis.document.createElement('canvas');
+    canvas2d.width = 600;
+    canvas2d.height = 600;
+    const renderer = new SnowCrystalRenderer(canvas2d, 160);
+    const hex = renderer.buildHexTextureData(sim);
+
+    const r3d = new SnowCrystalRenderer3D({ canvas: glCanvas });
+    assert.equal(r3d.supports2DGpu(), true);
+    assert.equal(r3d.supportsHexBake(), true);
+
+    // 初回の3Dベイク試行でFBO非対応が判明してもコンテキストロストではないこと
+    assert.equal(r3d.render3DFromHex(canvas2d, hex, renderer.theme, { maxRenderSize: 600 }), false);
+    assert.equal(r3d.fboSupported, false);
+    assert.equal(r3d.supportsHexBake(), false, '2回目以降は3D開始前に非対応判定できること');
+    assert.equal(r3d.isContextLost, false);
+    assert.equal(r3d.supports2DGpu(), true, '2D GPU描画能力は維持されること');
+
+    // 2D GPU描画はその直後も正常に実行できること
+    assert.equal(
+      r3d.render2DToCanvas(canvas2d, hex, renderer.theme, renderer.getViewPose(), { maxRenderSize: 600 }),
+      true
+    );
+    assert.equal(draw2DCalls, 1);
+  });
+
+  // 2. 雲の旅コース復元時の序盤保存（conditionHistory空）および「固定」切替でreplayQueueが空になること
+  const sim = new SnowCrystalSimulation(48);
+  sim.reset({
+    temperature: -14.5,
+    humidity: 76,
+    seed: 5253,
+    conditionHistory: [],
+    autoDriftMode: 'off',
+  });
+  assert.equal(sim.replayQueue.length, 0);
+  assert.equal(
+    classifyCrystalStamp({
+      activePresetId: 'custom',
+      autoDriftMode: sim.autoDriftMode,
+      isAutoDriftSuspended: sim.isAutoDriftSuspended,
+      isReplay: sim.replayQueue.length > 0,
+      replayCourseId: null,
+      wasModifiedMidGrowth: sim.wasModifiedMidGrowth,
+      temperature: sim.temperature,
+      humidity: sim.humidity,
+    }),
+    'dendrite'
+  );
+
+  sim.reset({
+    temperature: -14.5,
+    humidity: 76,
+    seed: 5254,
+    conditionHistory: [{ step: 40, temperature: -6, humidity: 70 }],
+    autoDriftMode: 'off',
+  });
+  assert.equal(sim.replayQueue.length, 1);
+  sim.setAutoDriftMode('off');
+  assert.equal(sim.replayQueue.length, 0, '固定切替でリプレイキューが確実に空になること');
+
+  // 3. src/main.js の4件修正契約（タブ復帰再描画・コース整合・3D非対応2D維持・スライダーロック）
+  const mainJs = fs.readFileSync(path.join(ROOT_DIR, 'src/main.js'), 'utf8');
+  assert.match(
+    mainJs,
+    /addEventListener\('visibilitychange'[\s\S]*?if \(this\.needsAnimationLoop\(\)\) \{\s*this\.scheduleLoop\(\);\s*\} else if \(!this\.isExporting && \(this\.isGpu2DActive \|\| this\.is3DMode\)\) \{\s*this\.renderCurrentFrame\(\);\s*\}/,
+    'タブ復帰時に停止中のGPU2D/3Dフレームが再描画されること'
+  );
+  assert.match(
+    mainJs,
+    /selectAutoDriftMode\(modeId\)[\s\S]*?this\.replayedCourseId = null;/,
+    '成長コース切替（固定含む）でreplayedCourseIdがクリアされること'
+  );
+  assert.match(
+    mainJs,
+    /resolveEffectiveDriftMode\(\)\s*\{\s*if\s*\(\s*this\.sim\.replayQueue\.length > 0 &&\s*this\.replayedCourseId &&\s*isCourseAutoDriftMode\(this\.replayedCourseId\)/,
+    'resolveEffectiveDriftModeがreplayQueue残数を参照してスタンプ判定と一致すること'
+  );
+  assert.match(
+    mainJs,
+    /restoreGalleryItem\(item\)[\s\S]*?if \(this\.sim\.replayQueue\.length > 0 && isCourseAutoDriftMode\(item\.autoDriftMode\)\)/,
+    '履歴が空のコース図鑑復元ではreplayedCourseIdを設定しないこと'
+  );
+  assert.match(
+    mainJs,
+    /if \(!this\.ensureGpuEngine\(\) \|\| !this\.renderer3d\.supportsHexBake\(\)\) \{\s*this\.showToast\(WEBGL_UNAVAILABLE_MSG\);\s*return;\s*\}/,
+    'toggle3DMode入口でsupportsHexBakeを確認すること'
+  );
+  assert.match(
+    mainJs,
+    /const lost = Boolean\(this\.renderer3d\.isContextLost \|\| this\.renderer3d\.gl\?\.isContextLost\(\)\);[\s\S]*?if \(!lost && this\.isGpu2DActive && this\.renderer3d\.supports2DGpu\(\)\) \{\s*this\.fallbackTo2D\(WEBGL_UNAVAILABLE_MSG\);\s*return this\.render2DGpuFrame\(sim, opts\);\s*\}/,
+    '3Dベイク非対応時は2D GPU描画を維持したままWEBGL_UNAVAILABLE_MSGへ戻すこと'
+  );
+  assert.match(
+    mainJs,
+    /setExportControlsDisabled\(disabled\)[\s\S]*?this\.els\.tempSlider,[\s\S]*?this\.els\.humiditySlider,[\s\S]*?this\.els\.soundVolumeSlider,[\s\S]*?slider\.disabled = disabled;/,
+    'PNG書き出し中に気温・水蒸気・音量の3スライダーが無効化されること'
+  );
+});

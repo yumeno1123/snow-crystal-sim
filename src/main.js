@@ -714,6 +714,8 @@ class SnowCrystalApp {
         }
         if (this.needsAnimationLoop()) {
           this.scheduleLoop();
+        } else if (!this.isExporting && (this.isGpu2DActive || this.is3DMode)) {
+          this.renderCurrentFrame();
         }
         this.scheduleSlideshowAdvance(SLIDESHOW_CONFIG.resumeDwellMs);
       }
@@ -856,6 +858,7 @@ class SnowCrystalApp {
     const mode = getAutoDriftMode(modeId);
     this.autoDriftMode = mode.id;
     this.isAutoDriftFromRandom = false;
+    this.replayedCourseId = null;
 
     if (mode.id === 'off') {
       this.sim.setAutoDriftMode('off');
@@ -1722,8 +1725,13 @@ class SnowCrystalApp {
         }
       );
     if (!ok) {
+      const lost = Boolean(this.renderer3d.isContextLost || this.renderer3d.gl?.isContextLost());
+      if (!lost && this.isGpu2DActive && this.renderer3d.supports2DGpu()) {
+        this.fallbackTo2D(WEBGL_UNAVAILABLE_MSG);
+        return this.render2DGpuFrame(sim, opts);
+      }
       this.isGpu2DActive = false;
-      this.fallbackTo2D(WEBGL_LOST_MSG);
+      this.fallbackTo2D(lost ? WEBGL_LOST_MSG : WEBGL_UNAVAILABLE_MSG);
       return false;
     }
     return true;
@@ -1747,7 +1755,7 @@ class SnowCrystalApp {
       return;
     }
 
-    if (!this.ensureGpuEngine()) {
+    if (!this.ensureGpuEngine() || !this.renderer3d.supportsHexBake()) {
       this.showToast(WEBGL_UNAVAILABLE_MSG);
       return;
     }
@@ -2116,7 +2124,11 @@ class SnowCrystalApp {
   }
 
   resolveEffectiveDriftMode() {
-    if (this.replayedCourseId && isCourseAutoDriftMode(this.replayedCourseId)) {
+    if (
+      this.sim.replayQueue.length > 0 &&
+      this.replayedCourseId &&
+      isCourseAutoDriftMode(this.replayedCourseId)
+    ) {
       return this.replayedCourseId;
     }
     if (
@@ -2354,6 +2366,13 @@ class SnowCrystalApp {
     if (this.els.resetPoseBtn) {
       this.els.resetPoseBtn.disabled = disabled;
     }
+    for (const slider of [
+      this.els.tempSlider,
+      this.els.humiditySlider,
+      this.els.soundVolumeSlider,
+    ]) {
+      if (slider) slider.disabled = disabled;
+    }
   }
 
   revokeExportObjectUrl() {
@@ -2473,7 +2492,7 @@ class SnowCrystalApp {
       },
       'custom'
     );
-    if (isCourseAutoDriftMode(item.autoDriftMode)) {
+    if (this.sim.replayQueue.length > 0 && isCourseAutoDriftMode(item.autoDriftMode)) {
       this.replayedCourseId = item.autoDriftMode;
       this.updateStatusUI();
     }
