@@ -10,31 +10,32 @@ import {
   describeHumidity,
   createRandomSeed,
   createRandomCondition,
-} from './presets.js?v=20261228-37';
-import { SnowCrystalSimulation } from './simulation.js?v=20261228-37';
-import { SnowCrystalRenderer, MAX_LIGHT_ELEVATION } from './renderer.js?v=20261228-37';
+} from './presets.js?v=20261228-38';
+import { SnowCrystalSimulation } from './simulation.js?v=20261228-38';
+import { SnowCrystalRenderer, MAX_LIGHT_ELEVATION } from './renderer.js?v=20261228-38';
 import {
   SnowCrystalRenderer3D,
   DEFAULT_3D_POSE,
   quatFromEuler,
   isWebGLSupported,
-} from './renderer3d.js?v=20261228-37';
-import { CrystalGallery, STORAGE_KEY } from './gallery.js?v=20261228-37';
-import { ConditionDiagram } from './diagram.js?v=20261228-37';
+  compute3DQualityConfig,
+} from './renderer3d.js?v=20261228-38';
+import { CrystalGallery, STORAGE_KEY } from './gallery.js?v=20261228-38';
+import { ConditionDiagram } from './diagram.js?v=20261228-38';
 import {
   STAMP_STORAGE_KEY,
   getStampById,
   classifyPresetByCondition,
   classifyCrystalStamp,
   StampBook,
-} from './stamps.js?v=20261228-37';
+} from './stamps.js?v=20261228-38';
 import {
   renderStageTriviaView,
   renderStampBookView,
   renderStampDetailView,
   renderGalleryView,
-} from './collection-ui.js?v=20261228-37';
-import { IceSoundEngine, SOUND_STORAGE_KEY } from './sound.js?v=20261228-37';
+} from './collection-ui.js?v=20261228-38';
+import { IceSoundEngine, SOUND_STORAGE_KEY } from './sound.js?v=20261228-38';
 
 const DEFAULT_3D_QUAT = quatFromEuler(
   DEFAULT_3D_POSE.rotX,
@@ -46,6 +47,28 @@ const SPEED_STEPS = {
   slow: 4,
   normal: 12,
   fast: 28,
+};
+
+const PERF_CONFIG = {
+  targetFrameMs: 1000 / 60,
+  maxIntervalSampleMs: 250,
+  emaAlpha: 0.28,
+  maxStepDtMs: 80,
+  maxStepMultiplier: 3,
+  downgradeThresholds: [
+    { workMs: 18, emaMs: 28 },
+    { workMs: 24, emaMs: 40 },
+  ],
+  upgradeThresholds: [
+    null,
+    { workMs: 7.5, emaMs: 17.5 },
+    { workMs: 9, emaMs: 20 },
+  ],
+  upgradeMinProgress: 0.45,
+  downgradeStreak: 3,
+  upgradeStreak: 24,
+  liteThrottleWorkMs: 26,
+  liteRenderMinIntervalMs: 42,
 };
 
 const SPEED_LABELS = {
@@ -191,6 +214,9 @@ function setButtonLabel(btn, text) {
 
 function setPlayButtonState(btn, iconKey, label) {
   if (!btn) return;
+  if (btn.dataset.playIconKey === iconKey && btn.dataset.playLabel === label) return;
+  btn.dataset.playIconKey = iconKey;
+  btn.dataset.playLabel = label;
   setButtonLabel(btn, label);
   const iconEl = btn.querySelector('.btn-icon');
   if (iconEl && PLAY_BUTTON_ICONS[iconKey]) {
@@ -239,6 +265,17 @@ class SnowCrystalApp {
     this.tiltTimeoutId = null;
     this.lastSpinTime = null;
     this.spinPhase = 0;
+    this.perfTier = 0;
+    this.lastRenderedTier = 0;
+    this.emaFrameMs = PERF_CONFIG.targetFrameMs;
+    this.perfHeavyStreak = 0;
+    this.perfLightStreak = 0;
+    this.lastLoopRafTime = null;
+    this.lastGrowthTime = null;
+    this.lastRenderTime = 0;
+    this.lastRenderWorkMs = 0;
+    this.stepCarry = 0;
+    this.lastStatusUi = null;
     this.canvasDrag = null;
     this.lastCanvasTap = null;
     this.boundHandleDeviceOrientation = (e) => this.handleDeviceOrientation(e);
@@ -680,7 +717,7 @@ class SnowCrystalApp {
     if (this.canvas.width !== size || this.canvas.height !== size) {
       this.canvas.width = size;
       this.canvas.height = size;
-      this.renderer.render(this.sim);
+      this.renderCurrentFrame();
     }
   }
 
@@ -846,7 +883,9 @@ class SnowCrystalApp {
     this.updateAutoDriftUI();
     this.syncDiagram();
     this.isPlaying = true;
-    this.renderer.render(this.sim);
+    this.lastGrowthTime = null;
+    this.stepCarry = 0;
+    this.renderWithQuality(0);
     this.updateStatusUI();
     this.scheduleLoop();
     return true;
@@ -980,6 +1019,7 @@ class SnowCrystalApp {
       this.isPlaying = false;
       if (!this.needsAnimationLoop()) {
         this.stopLoop();
+        this.ensureCrispRender();
       }
       this.updateStatusUI();
       this.showToast('一時停止しました（連続おまかせオフ）');
@@ -990,6 +1030,7 @@ class SnowCrystalApp {
       this.scheduleLoop();
     } else {
       this.stopLoop();
+      this.ensureCrispRender();
     }
     this.updateStatusUI();
   }
@@ -1114,6 +1155,9 @@ class SnowCrystalApp {
       }
     }
     this.scheduleSlideshowAdvance(SLIDESHOW_CONFIG.resumeDwellMs);
+    if (!this.needsAnimationLoop()) {
+      this.ensureCrispRender();
+    }
   }
 
   stopAutoSpin() {
@@ -1121,6 +1165,7 @@ class SnowCrystalApp {
     this.lastSpinTime = null;
     if (!this.needsAnimationLoop()) {
       this.stopLoop();
+      this.ensureCrispRender();
     }
   }
 
@@ -1507,8 +1552,9 @@ class SnowCrystalApp {
 
   render3DFrame(sim) {
     if (!this.is3DMode || !this.renderer3d) return false;
+    const quality = compute3DQualityConfig(this.renderer.getQualityTier());
     const surface = this.renderer.buildSurfaceTextureData(sim);
-    const ok = this.renderer3d.renderToCanvas(this.canvas, surface, this.renderer.theme);
+    const ok = this.renderer3d.renderToCanvas(this.canvas, surface, this.renderer.theme, quality);
     if (!ok) {
       this.fallbackTo2D(WEBGL_LOST_MSG);
       return false;
@@ -1530,7 +1576,7 @@ class SnowCrystalApp {
     this.cancelCanvasDrag();
     if (this.is3DMode) {
       this.fallbackTo2D('2D顕微鏡表示に切り替えました');
-      this.renderer.render(this.sim);
+      this.renderCurrentFrame();
       return;
     }
 
@@ -1543,7 +1589,7 @@ class SnowCrystalApp {
         onContextLost: () => {
           if (this.is3DMode) {
             this.fallbackTo2D(WEBGL_LOST_MSG);
-            this.renderer.render(this.sim);
+            this.renderCurrentFrame();
           }
         },
       });
@@ -1561,7 +1607,7 @@ class SnowCrystalApp {
     this.is3DMode = true;
     this.renderer.setRenderOverride((sim) => this.render3DFrame(sim));
     this.updateLightControlsUI();
-    this.renderer.render(this.sim);
+    this.renderCurrentFrame();
     if (this.is3DMode) {
       this.showToast('3D立体表示に切り替えました（なぞって360°回転）');
     }
@@ -1688,7 +1734,12 @@ class SnowCrystalApp {
     this.poseRenderRafId = window.requestAnimationFrame(() => {
       this.poseRenderRafId = null;
       if (this.isExporting || document.hidden) return;
-      this.renderer.render(this.sim);
+      const start = performance.now();
+      const tier = this.canvasDrag ? this.perfTier : 0;
+      this.renderWithQuality(tier);
+      if (this.canvasDrag) {
+        this.recordFrameTiming(performance.now() - start, PERF_CONFIG.targetFrameMs);
+      }
     });
   }
 
@@ -1713,7 +1764,7 @@ class SnowCrystalApp {
       'themeId'
     );
     this.updateDrawerSummaries();
-    this.renderer.render(this.sim);
+    this.renderCurrentFrame();
   }
 
   setFocusMode(enabled) {
@@ -1728,7 +1779,7 @@ class SnowCrystalApp {
     window.requestAnimationFrame(() => {
       if (this.isExporting) return;
       this.resizeCanvas();
-      this.renderer.render(this.sim);
+      this.renderCurrentFrame();
       if (!enabled) {
         this.updateDriftScrollCue();
       }
@@ -1845,18 +1896,44 @@ class SnowCrystalApp {
       playIconKey = 'play';
     }
 
-    this.els.statusDot.dataset.state = dotState;
-    this.els.statusText.textContent = statusSummary;
-    if (this.els.crystalNameBadge) {
-      this.els.crystalNameBadge.textContent = this.getCurrentCrystalName();
+    const crystalName = this.getCurrentCrystalName();
+    const conditionText = `${this.sim.temperature.toFixed(1)}℃ / 水蒸気 ${this.sim.humidity}%`;
+    const progressMilli = Math.round(progress * 1000);
+    const prev = this.lastStatusUi;
+
+    if (!prev || prev.dotState !== dotState) {
+      this.els.statusDot.dataset.state = dotState;
+      if (this.els.growthMeter) {
+        this.els.growthMeter.dataset.state = dotState;
+      }
+    }
+    if (!prev || prev.statusSummary !== statusSummary) {
+      this.els.statusText.textContent = statusSummary;
+    }
+    if (this.els.crystalNameBadge && (!prev || prev.crystalName !== crystalName)) {
+      this.els.crystalNameBadge.textContent = crystalName;
     }
     if (this.els.growthMeter && this.els.growthMeterFill) {
-      this.els.growthMeter.dataset.state = dotState;
-      this.els.growthMeter.setAttribute('aria-valuenow', String(pct));
-      this.els.growthMeterFill.style.transition = progress === 0 ? 'none' : '';
-      this.els.growthMeterFill.style.transform = `scaleX(${progress.toFixed(4)})`;
+      if (!prev || prev.pct !== pct) {
+        this.els.growthMeter.setAttribute('aria-valuenow', String(pct));
+      }
+      if (!prev || prev.progressMilli !== progressMilli) {
+        this.els.growthMeterFill.style.transition = progress === 0 ? 'none' : '';
+        this.els.growthMeterFill.style.transform = `scaleX(${progress.toFixed(4)})`;
+      }
     }
-    this.els.conditionReadout.textContent = `${this.sim.temperature.toFixed(1)}℃ / 水蒸気 ${this.sim.humidity}%`;
+    if (!prev || prev.conditionText !== conditionText) {
+      this.els.conditionReadout.textContent = conditionText;
+    }
+
+    this.lastStatusUi = {
+      dotState,
+      statusSummary,
+      crystalName,
+      pct,
+      progressMilli,
+      conditionText,
+    };
 
     setPlayButtonState(this.els.playToggleBtn, playIconKey, playLabel);
     setPlayButtonState(
@@ -2018,15 +2095,19 @@ class SnowCrystalApp {
     let thumbnail = null;
     let fellBackTo2D = false;
     if (this.is3DMode && this.renderer3d) {
+      this.renderer.setQualityTier(0);
       const surface = this.renderer.buildSurfaceTextureData(this.sim);
       thumbnail = this.renderer3d.captureThumbnail(surface, this.renderer.theme);
       if (!thumbnail) {
         fellBackTo2D = true;
         this.fallbackTo2D();
-        this.renderer.render(this.sim);
+        this.renderWithQuality(0);
       }
     }
     if (!thumbnail) {
+      if (this.lastRenderedTier > 0) {
+        this.renderWithQuality(0);
+      }
       thumbnail = this.renderer.captureThumbnail();
     }
     const result = this.gallery.add({
@@ -2115,6 +2196,7 @@ class SnowCrystalApp {
         let result;
         let exportedSize = 1400;
         if (exportIn3D) {
+          this.renderer.setQualityTier(0);
           const surface = this.renderer.buildSurfaceTextureData(this.sim);
           const res3d = await this.renderer3d.exportHighResPngBlob(
             surface,
@@ -2147,7 +2229,7 @@ class SnowCrystalApp {
         this.setExportControlsDisabled(false);
         this.resizeCanvas();
         if (exportIn3D && this.is3DMode) {
-          this.renderer.render(this.sim);
+          this.renderCurrentFrame();
         }
         if (this.needsAnimationLoop()) {
           this.scheduleLoop();
@@ -2210,18 +2292,101 @@ class SnowCrystalApp {
     }, showUndo ? 5500 : 3000);
   }
 
+  syncPerfBodyClass() {
+    document.body.classList.toggle('perf-lite', this.perfTier >= 2);
+  }
+
+  renderWithQuality(tier = 0) {
+    const safeTier = clamp(Math.round(tier), 0, 2);
+    this.renderer.setQualityTier(safeTier);
+    this.lastRenderedTier = safeTier;
+    this.renderer.render(this.sim);
+  }
+
+  renderCurrentFrame() {
+    this.renderWithQuality(this.needsAnimationLoop() ? this.perfTier : 0);
+  }
+
+  ensureCrispRender() {
+    if (this.lastRenderedTier > 0) {
+      this.renderWithQuality(0);
+    }
+  }
+
+  resetLoopTiming() {
+    this.lastLoopRafTime = null;
+    this.lastGrowthTime = null;
+    this.stepCarry = 0;
+  }
+
+  recordFrameTiming(workMs, intervalMs) {
+    const clampedInterval =
+      Number.isFinite(intervalMs) && intervalMs > 0
+        ? Math.min(intervalMs, PERF_CONFIG.maxIntervalSampleMs)
+        : PERF_CONFIG.targetFrameMs;
+    const effectiveMs = Math.max(workMs, clampedInterval);
+    this.emaFrameMs =
+      this.emaFrameMs * (1 - PERF_CONFIG.emaAlpha) + effectiveMs * PERF_CONFIG.emaAlpha;
+    this.lastRenderWorkMs = workMs;
+
+    const downRule = PERF_CONFIG.downgradeThresholds[this.perfTier];
+    if (downRule && (workMs >= downRule.workMs || this.emaFrameMs >= downRule.emaMs)) {
+      this.perfHeavyStreak += 1;
+      this.perfLightStreak = 0;
+      if (this.perfHeavyStreak >= PERF_CONFIG.downgradeStreak) {
+        this.perfTier += 1;
+        this.perfHeavyStreak = 0;
+        this.syncPerfBodyClass();
+      }
+      return;
+    }
+
+    const upRule = PERF_CONFIG.upgradeThresholds[this.perfTier];
+    const canEvaluateUpgrade =
+      Boolean(upRule) &&
+      (this.is3DMode || this.sim.getProgress() >= PERF_CONFIG.upgradeMinProgress);
+    if (canEvaluateUpgrade && workMs <= upRule.workMs && this.emaFrameMs <= upRule.emaMs) {
+      this.perfLightStreak += 1;
+      this.perfHeavyStreak = 0;
+      if (this.perfLightStreak >= PERF_CONFIG.upgradeStreak) {
+        this.perfTier -= 1;
+        this.perfLightStreak = 0;
+        this.syncPerfBodyClass();
+      }
+      return;
+    }
+
+    this.perfHeavyStreak = 0;
+    this.perfLightStreak = 0;
+  }
+
+  computeGrowthSteps(now) {
+    const baseSteps = SPEED_STEPS[this.speedKey] || SPEED_STEPS.normal;
+    const dtMs =
+      this.lastGrowthTime === null
+        ? PERF_CONFIG.targetFrameMs
+        : clamp(now - this.lastGrowthTime, 4, PERF_CONFIG.maxStepDtMs);
+    this.lastGrowthTime = now;
+    this.stepCarry += (baseSteps * dtMs) / PERF_CONFIG.targetFrameMs;
+    const maxSteps = baseSteps * PERF_CONFIG.maxStepMultiplier;
+    const steps = clamp(Math.floor(this.stepCarry), 1, maxSteps);
+    this.stepCarry = Math.max(0, Math.min(this.stepCarry - steps, baseSteps));
+    return steps;
+  }
+
   stopLoop() {
     if (this.rafId !== null) {
       window.cancelAnimationFrame(this.rafId);
       this.rafId = null;
     }
+    this.resetLoopTiming();
   }
 
-  stepGrowthFrame() {
+  stepGrowthFrame(stepCount = SPEED_STEPS[this.speedKey]) {
     const prevT = this.sim.temperature;
     const prevH = this.sim.humidity;
     const prevHistLen = this.sim.conditionHistory.length;
-    this.sim.step(SPEED_STEPS[this.speedKey]);
+    this.sim.step(stepCount);
     if (
       this.sim.temperature !== prevT ||
       this.sim.humidity !== prevH ||
@@ -2296,8 +2461,16 @@ class SnowCrystalApp {
       const shouldSpin = this.isAutoSpinning;
       if (!shouldGrow && !shouldSpin) return;
 
+      const frameStart = performance.now();
+      const intervalMs =
+        this.lastLoopRafTime === null ? PERF_CONFIG.targetFrameMs : now - this.lastLoopRafTime;
+      this.lastLoopRafTime = now;
+
       if (shouldGrow) {
-        this.stepGrowthFrame();
+        this.stepGrowthFrame(this.computeGrowthSteps(now));
+      } else {
+        this.lastGrowthTime = null;
+        this.stepCarry = 0;
       }
       if (shouldSpin) {
         this.stepAutoSpinFrame(now);
@@ -2305,13 +2478,33 @@ class SnowCrystalApp {
         this.lastSpinTime = null;
       }
 
-      this.renderer.render(this.sim);
+      const justCompleted = shouldGrow && this.sim.isComplete;
+      const shouldThrottleRender =
+        !justCompleted &&
+        !this.canvasDrag &&
+        this.perfTier >= 2 &&
+        this.lastRenderWorkMs >= PERF_CONFIG.liteThrottleWorkMs &&
+        now - this.lastRenderTime < PERF_CONFIG.liteRenderMinIntervalMs;
+
+      if (!shouldThrottleRender) {
+        const renderTier = justCompleted ? 0 : this.perfTier;
+        this.renderWithQuality(renderTier);
+        this.lastRenderTime = now;
+        const workMs = performance.now() - frameStart;
+        if (!justCompleted) {
+          this.recordFrameTiming(workMs, intervalMs);
+        }
+      }
+
       if (shouldGrow) {
         this.updateStatusUI();
       }
 
       if (this.needsAnimationLoop()) {
         this.scheduleLoop();
+      } else {
+        this.resetLoopTiming();
+        this.ensureCrispRender();
       }
     });
   }

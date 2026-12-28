@@ -1,4 +1,4 @@
-import { BACKDROP_THEMES } from './presets.js?v=20261228-37';
+import { BACKDROP_THEMES } from './presets.js?v=20261228-38';
 
 const TWO_INV_SQRT3 = 2 / Math.sqrt(3);
 const HIST_BINS = 64;
@@ -6,6 +6,8 @@ const DISPLAY_MARGIN_SCALE = 1.07;
 const BEVEL_WIDTH_HEX = 3.2;
 const BLOOM_STRENGTH_DIAGONAL = 0.14;
 const BLOOM_STRENGTH_RADIAL = 0.20;
+const QUALITY_TIER_SCALES = Object.freeze([1.0, 0.72, 0.56]);
+const QUALITY_SMOOTHING = Object.freeze(['high', 'medium', 'low']);
 export const MAX_LIGHT_ELEVATION = 0.55;
 
 // 斜光暗視野照明（主光＋反対側の補助リム光）の基準ベクトル
@@ -52,6 +54,38 @@ function clamp(v, min, max) {
 
 function finiteOr(value, fallback) {
   return typeof value === 'number' && Number.isFinite(value) ? value : fallback;
+}
+
+function normalizeQualityTier(tier = 0) {
+  return clamp(Math.round(finiteOr(tier, 0)), 0, QUALITY_TIER_SCALES.length - 1);
+}
+
+function createBufferSlot(size) {
+  const offscreen = document.createElement('canvas');
+  offscreen.width = size;
+  offscreen.height = size;
+  const offCtx = offscreen.getContext('2d');
+  const bloomW = Math.ceil(size / 4) + 2;
+  const bloomH = Math.ceil(size / 4) + 2;
+  return {
+    size,
+    offscreen,
+    offCtx,
+    imageData: offCtx.createImageData(size, size),
+    // 画面空間法線・ブルーム用の再利用バッファ（フレームごとのGC発生を防止）
+    heightImg: new Float32Array(size * size),
+    maskImg: new Float32Array(size * size),
+    freshnessImg: new Float32Array(size * size),
+    bloomW,
+    bloomH,
+    bloomA: new Float32Array(bloomW * bloomH * 3),
+    bloomB: new Float32Array(bloomW * bloomH * 3),
+    bgCache: null,
+    bgCacheThemeId: '',
+    pixelMap: null,
+    pixelMapRadius: 0,
+    surfaceTexData: null,
+  };
 }
 
 function rotateAndTiltLight(bx, by, bz, cosA, sinA, elevDelta) {
@@ -777,31 +811,13 @@ export class SnowCrystalRenderer {
   constructor(canvas, bufferSize = 520) {
     this.canvas = canvas;
     this.ctx = canvas.getContext('2d');
-    this.bufferSize = bufferSize;
+    this.baseBufferSize = bufferSize;
+    this.qualityTier = 0;
+    this.bufferSlots = new Map();
+    this.bufferSize = 0;
 
-    this.offscreen = document.createElement('canvas');
-    this.offscreen.width = bufferSize;
-    this.offscreen.height = bufferSize;
-    this.offCtx = this.offscreen.getContext('2d');
-    this.imageData = this.offCtx.createImageData(bufferSize, bufferSize);
-
-    // 画面空間法線・ブルーム用の再利用バッファ（フレームごとのGC発生を防止）
-    this.heightImg = new Float32Array(bufferSize * bufferSize);
-    this.maskImg = new Float32Array(bufferSize * bufferSize);
-    this.freshnessImg = new Float32Array(bufferSize * bufferSize);
-    this.bloomW = Math.ceil(bufferSize / 4) + 2;
-    this.bloomH = Math.ceil(bufferSize / 4) + 2;
-    this.bloomA = new Float32Array(this.bloomW * this.bloomH * 3);
-    this.bloomB = new Float32Array(this.bloomW * this.bloomH * 3);
     this.histBins = new Uint32Array(HIST_BINS);
-
     this.theme = BACKDROP_THEMES[0];
-    this.bgCache = null;
-    this.bgCacheSize = 0;
-    this.bgCacheThemeId = '';
-
-    this.pixelMap = null;
-    this.pixelMapRadius = 0;
 
     this.heightBuf = null;
     this.rawHeightBuf = null;
@@ -823,10 +839,71 @@ export class SnowCrystalRenderer {
     this.lightAzimuth = 0;
     this.lightElevation = 0;
 
-    this.surfaceTexData = null;
     this.surfaceTexCacheKey = '';
     this.surfaceTexVersion = 0;
     this.renderOverride = null;
+
+    this.activateBufferSize(bufferSize);
+  }
+
+  resolveBufferSizeForTier(tier = 0) {
+    const safeTier = normalizeQualityTier(tier);
+    if (safeTier === 0) return this.baseBufferSize;
+    const minSize = Math.min(this.baseBufferSize, 96);
+    const quantized = Math.round((this.baseBufferSize * QUALITY_TIER_SCALES[safeTier]) / 4) * 4;
+    return clamp(quantized, minSize, this.baseBufferSize);
+  }
+
+  activateBufferSize(size) {
+    if (this.bufferSize === size && this.offscreen) {
+      return;
+    }
+
+    const prev = this.bufferSize > 0 ? this.bufferSlots.get(this.bufferSize) : null;
+    if (prev) {
+      prev.bgCache = this.bgCache;
+      prev.bgCacheThemeId = this.bgCacheThemeId;
+      prev.pixelMap = this.pixelMap;
+      prev.pixelMapRadius = this.pixelMapRadius;
+      prev.surfaceTexData = this.surfaceTexData;
+    }
+
+    let slot = this.bufferSlots.get(size);
+    if (!slot) {
+      slot = createBufferSlot(size);
+      this.bufferSlots.set(size, slot);
+    }
+
+    this.bufferSize = size;
+    this.offscreen = slot.offscreen;
+    this.offCtx = slot.offCtx;
+    this.imageData = slot.imageData;
+    this.heightImg = slot.heightImg;
+    this.maskImg = slot.maskImg;
+    this.freshnessImg = slot.freshnessImg;
+    this.bloomW = slot.bloomW;
+    this.bloomH = slot.bloomH;
+    this.bloomA = slot.bloomA;
+    this.bloomB = slot.bloomB;
+    this.bgCache = slot.bgCache;
+    this.bgCacheSize = slot.bgCache ? size : 0;
+    this.bgCacheThemeId = slot.bgCacheThemeId;
+    this.pixelMap = slot.pixelMap;
+    this.pixelMapRadius = slot.pixelMapRadius;
+    this.surfaceTexData = slot.surfaceTexData;
+  }
+
+  setQualityTier(tier = 0) {
+    const safeTier = normalizeQualityTier(tier);
+    const targetSize = this.resolveBufferSizeForTier(safeTier);
+    const changed = this.qualityTier !== safeTier || this.bufferSize !== targetSize;
+    this.qualityTier = safeTier;
+    this.activateBufferSize(targetSize);
+    return changed;
+  }
+
+  getQualityTier() {
+    return this.qualityTier;
   }
 
   setRenderOverride(fn) {
@@ -1401,7 +1478,7 @@ export class SnowCrystalRenderer {
    */
   buildSurfaceTextureData(sim) {
     const size = this.bufferSize;
-    const cacheKey = `${sim.radius}|${sim.stepCount}|${sim.frozenCellCount}|${sim.seed}|${sim.temperature}|${sim.humidity}`;
+    const cacheKey = `${size}|${sim.radius}|${sim.stepCount}|${sim.frozenCellCount}|${sim.seed}|${sim.temperature}|${sim.humidity}`;
     if (this.surfaceTexData && this.surfaceTexCacheKey === cacheKey) {
       return {
         data: this.surfaceTexData,
@@ -1490,7 +1567,7 @@ export class SnowCrystalRenderer {
     const ch = this.canvas.height;
     this.ctx.clearRect(0, 0, cw, ch);
     this.ctx.imageSmoothingEnabled = true;
-    this.ctx.imageSmoothingQuality = 'high';
+    this.ctx.imageSmoothingQuality = QUALITY_SMOOTHING[this.qualityTier] || 'high';
     this.ctx.drawImage(this.offscreen, 0, 0, cw, ch);
   }
 

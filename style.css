@@ -515,6 +515,12 @@ body.focus-mode #crystal-canvas {
   color: var(--text-primary);
 }
 
+body.perf-lite .canvas-expand-btn,
+body.perf-lite .canvas-3d-btn {
+  backdrop-filter: none;
+  background: rgba(8, 13, 22, 0.84);
+}
+
 .canvas-3d-btn:disabled {
   opacity: 0.45;
   cursor: not-allowed;

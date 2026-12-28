@@ -1,5 +1,5 @@
-import { BACKDROP_THEMES } from './presets.js?v=20261228-37';
-import { computeLightRig, MAX_LIGHT_ELEVATION } from './renderer.js?v=20261228-37';
+import { BACKDROP_THEMES } from './presets.js?v=20261228-38';
+import { computeLightRig, MAX_LIGHT_ELEVATION } from './renderer.js?v=20261228-38';
 
 export const DEFAULT_3D_POSE = Object.freeze({
   rotX: 0.42,
@@ -59,6 +59,7 @@ uniform float uHalfThick;
 uniform float uBaseRatio;
 uniform float uTerraceStrength;
 uniform float uBevelK;
+uniform float uMarchSteps;
 
 const float MASK_CUT = 0.34;
 const float XY_SCALE = 0.14;
@@ -261,8 +262,9 @@ void main() {
   float tEnd = boxHit.y;
   float span = max(0.0001, tEnd - tStart);
 
-  const int MARCH_STEPS = 144;
-  float dt = span / float(MARCH_STEPS);
+  const int MAX_MARCH_STEPS = 144;
+  float marchSteps = clamp(uMarchSteps, 40.0, float(MAX_MARCH_STEPS));
+  float dt = span / marchSteps;
 
   bool hit = false;
   float tPrev = tStart;
@@ -271,7 +273,8 @@ void main() {
   float halfHHit = 0.0;
   float sideWeightHit = 0.0;
 
-  for (int i = 0; i < MARCH_STEPS; i++) {
+  for (int i = 0; i < MAX_MARCH_STEPS; i++) {
+    if (float(i) >= marchSteps) break;
     tCurr = tStart + (float(i) + 0.5) * dt;
     vec3 p = lro + lrd * tCurr;
     vec3 s;
@@ -601,6 +604,17 @@ export function computeSafeExportSize(requestedSize = 1400, limits = {}) {
   return Math.min(req, Math.floor(cap));
 }
 
+const QUALITY_3D_CONFIGS = Object.freeze([
+  Object.freeze({ maxRenderSize: 720, marchSteps: 144, smoothingQuality: 'high' }),
+  Object.freeze({ maxRenderSize: 480, marchSteps: 84, smoothingQuality: 'medium' }),
+  Object.freeze({ maxRenderSize: 360, marchSteps: 56, smoothingQuality: 'low' }),
+]);
+
+export function compute3DQualityConfig(tier = 0) {
+  const safeTier = clamp(Math.round(finiteOr(tier, 0)), 0, QUALITY_3D_CONFIGS.length - 1);
+  return { ...QUALITY_3D_CONFIGS[safeTier] };
+}
+
 export function isWebGLSupported() {
   if (typeof document === 'undefined') return false;
   try {
@@ -802,6 +816,7 @@ export class SnowCrystalRenderer3D {
       'uBaseRatio',
       'uTerraceStrength',
       'uBevelK',
+      'uMarchSteps',
     ];
     const uniforms = {};
     for (const name of uniformNames) {
@@ -868,7 +883,7 @@ export class SnowCrystalRenderer3D {
     return true;
   }
 
-  drawInternal(size, surfaceData, theme, poseSnapshot = null) {
+  drawInternal(size, surfaceData, theme, poseSnapshot = null, renderOpts = null) {
     if (!this.ensureContext()) return false;
     const gl = this.gl;
     const safeSize = computeSafeExportSize(size, this.getDeviceLimits());
@@ -940,28 +955,31 @@ export class SnowCrystalRenderer3D {
     gl.uniform1f(u.uEnvShift, lightRig.envShift);
 
     const profile = computeCrystal3DProfile(surfaceData.temperature, surfaceData.humidity);
+    const marchSteps = clamp(Math.round(finiteOr(renderOpts?.marchSteps, 144)), 40, 144);
     gl.uniform1f(u.uHalfThick, profile.halfThick);
     gl.uniform1f(u.uBaseRatio, profile.baseRatio);
     gl.uniform1f(u.uTerraceStrength, profile.terraceStrength);
     gl.uniform1f(u.uBevelK, profile.bevelK);
+    gl.uniform1f(u.uMarchSteps, marchSteps);
 
     gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
     return !gl.isContextLost();
   }
 
-  renderToCanvas(targetCanvas, surfaceData, theme) {
+  renderToCanvas(targetCanvas, surfaceData, theme, renderOpts = null) {
     if (!targetCanvas) return false;
     const cw = Math.max(1, targetCanvas.width || 520);
     const ch = Math.max(1, targetCanvas.height || 520);
-    const renderSize = clamp(Math.max(cw, ch), 256, 720);
-    if (!this.drawInternal(renderSize, surfaceData, theme)) {
+    const maxRenderSize = clamp(Math.round(finiteOr(renderOpts?.maxRenderSize, 720)), 256, 720);
+    const renderSize = clamp(Math.max(cw, ch), 256, maxRenderSize);
+    if (!this.drawInternal(renderSize, surfaceData, theme, null, renderOpts)) {
       return false;
     }
     const ctx = targetCanvas.getContext('2d');
     if (!ctx) return false;
     ctx.clearRect(0, 0, cw, ch);
     ctx.imageSmoothingEnabled = true;
-    ctx.imageSmoothingQuality = 'high';
+    ctx.imageSmoothingQuality = renderOpts?.smoothingQuality || 'high';
     ctx.drawImage(this.glCanvas, 0, 0, cw, ch);
     return true;
   }

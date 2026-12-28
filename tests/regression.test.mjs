@@ -2819,3 +2819,73 @@ test('#47 第3回隠れバグ監査修正7件（ON連打無音化防止・OFF直
   const readme = fs.readFileSync(path.join(ROOT_DIR, 'README.md'), 'utf8');
   assert.match(readme, /サウンド音量/);
 });
+
+test('#45 古いiPad向けパフォーマンス改善（2D/3D自動品質段階・キャッシュ再利用・時間ベース進行・UI差分更新）が機能する', async () => {
+  const { compute3DQualityConfig } = await import('../src/renderer3d.js');
+
+  // 1. 3D品質段階（0:標準高精細 > 1:自動軽量 > 2:自動超軽量）
+  const q0 = compute3DQualityConfig(0);
+  const q1 = compute3DQualityConfig(1);
+  const q2 = compute3DQualityConfig(2);
+  assert.equal(q0.maxRenderSize, 720);
+  assert.equal(q0.marchSteps, 144);
+  assert.ok(q1.maxRenderSize < q0.maxRenderSize && q2.maxRenderSize < q1.maxRenderSize);
+  assert.ok(q1.marchSteps < q0.marchSteps && q2.marchSteps < q1.marchSteps);
+  assert.deepEqual(compute3DQualityConfig(99), q2);
+  assert.deepEqual(compute3DQualityConfig(-5), q0);
+
+  // 2. 2Dレンダラーの品質段階切替・バッファキャッシュ再利用・3Dテクスチャ解像度切替・ゴーストなし
+  withMockCanvasDocument(() => {
+    const canvas = globalThis.document.createElement('canvas');
+    canvas.width = 520;
+    canvas.height = 520;
+    const renderer = new SnowCrystalRenderer(canvas, 520);
+    const sim = new SnowCrystalSimulation(64);
+    sim.reset({ temperature: -14.5, humidity: 76, seed: 4545 });
+    sim.step(90);
+
+    assert.equal(renderer.bufferSize, 520);
+    assert.equal(renderer.getQualityTier(), 0);
+
+    // Tier 1 / Tier 2 へ段階的に縮小できること
+    assert.equal(renderer.setQualityTier(1), true);
+    const tier1Size = renderer.bufferSize;
+    assert.ok(tier1Size < 520 && tier1Size >= 200, `Tier1サイズが縮小されること (${tier1Size})`);
+    renderer.renderFast(sim);
+    const texTier1 = renderer.buildSurfaceTextureData(sim);
+    assert.equal(texTier1.size, tier1Size);
+
+    assert.equal(renderer.setQualityTier(2), true);
+    const tier2Size = renderer.bufferSize;
+    assert.ok(tier2Size < tier1Size && tier2Size >= 200, `Tier2サイズがさらに縮小されること (${tier2Size})`);
+    renderer.renderFast(sim);
+
+    // 再び Tier 1 へ戻したとき既存のバッファ枠を再利用できること
+    const slotCountAfterInit = renderer.bufferSlots.size;
+    assert.equal(slotCountAfterInit, 3);
+    renderer.setQualityTier(1);
+    assert.equal(renderer.bufferSlots.size, 3);
+
+    // Tier 0 へ戻すとフル解像度（520）に戻り、3Dテクスチャも520へ更新されること
+    renderer.setQualityTier(0);
+    assert.equal(renderer.bufferSize, 520);
+    const texTier0 = renderer.buildSurfaceTextureData(sim);
+    assert.equal(texTier0.size, 520);
+    assert.ok(texTier0.version > texTier1.version, '解像度復帰時に3Dテクスチャが再生成されること');
+    renderer.render(sim);
+    assert.equal(renderer.imageData.data[3], 255);
+  });
+
+  // 3. main.js / renderer3d.js / style.css の契約確認
+  const mainJs = fs.readFileSync(path.join(ROOT_DIR, 'src/main.js'), 'utf8');
+  const renderer3dJs = fs.readFileSync(path.join(ROOT_DIR, 'src/renderer3d.js'), 'utf8');
+  const css = fs.readFileSync(path.join(ROOT_DIR, 'style.css'), 'utf8');
+
+  assert.match(renderer3dJs, /uniform float uMarchSteps;/);
+  assert.match(renderer3dJs, /if\s*\(float\(i\)\s*>=\s*marchSteps\)\s*break;/);
+  assert.match(mainJs, /recordFrameTiming\(/);
+  assert.match(mainJs, /computeGrowthSteps\(/);
+  assert.match(mainJs, /ensureCrispRender\(/);
+  assert.match(mainJs, /btn\.dataset\.playIconKey === iconKey && btn\.dataset\.playLabel === label/);
+  assert.match(css, /body\.perf-lite\s+\.canvas-expand-btn,\s*\nbody\.perf-lite\s+\.canvas-3d-btn\s*\{[^}]*backdrop-filter:\s*none;/s);
+});
