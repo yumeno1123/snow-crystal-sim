@@ -908,6 +908,10 @@ body.focus-mode .canvas-expand-btn {
   gap: 8px;
 }
 
+.sound-volume-block .drawer-sub-title {
+  margin: 0;
+}
+
 .tilt-setting-row {
   display: flex;
   align-items: center;
@@ -1896,6 +1900,11 @@ body.focus-mode .focus-dock .btn {
   font-size: 0.84rem;
 }
 
+body.focus-mode .focus-dock .btn-sound-toggle {
+  gap: 5px;
+  padding: 0 10px;
+}
+
 body.focus-mode .focus-dock .save-menu-wrap {
   position: static;
 }
@@ -2176,6 +2185,10 @@ body.focus-mode .toast {
     min-height: 38px;
     padding: 0 10px;
     font-size: 0.8rem;
+  }
+
+  body.focus-mode .focus-dock .btn-sound-toggle {
+    padding: 0 9px;
   }
 
   body.focus-mode .app-shell {

@@ -10,30 +10,31 @@ import {
   describeHumidity,
   createRandomSeed,
   createRandomCondition,
-} from './presets.js?v=20261228-34';
-import { SnowCrystalSimulation } from './simulation.js?v=20261228-34';
-import { SnowCrystalRenderer, MAX_LIGHT_ELEVATION } from './renderer.js?v=20261228-34';
+} from './presets.js?v=20261228-35';
+import { SnowCrystalSimulation } from './simulation.js?v=20261228-35';
+import { SnowCrystalRenderer, MAX_LIGHT_ELEVATION } from './renderer.js?v=20261228-35';
 import {
   SnowCrystalRenderer3D,
   DEFAULT_3D_POSE,
   quatFromEuler,
   isWebGLSupported,
-} from './renderer3d.js?v=20261228-34';
-import { CrystalGallery, STORAGE_KEY } from './gallery.js?v=20261228-34';
-import { ConditionDiagram } from './diagram.js?v=20261228-34';
+} from './renderer3d.js?v=20261228-35';
+import { CrystalGallery, STORAGE_KEY } from './gallery.js?v=20261228-35';
+import { ConditionDiagram } from './diagram.js?v=20261228-35';
 import {
   STAMP_STORAGE_KEY,
   getStampById,
   classifyPresetByCondition,
   classifyCrystalStamp,
   StampBook,
-} from './stamps.js?v=20261228-34';
+} from './stamps.js?v=20261228-35';
 import {
   renderStageTriviaView,
   renderStampBookView,
   renderStampDetailView,
   renderGalleryView,
-} from './collection-ui.js?v=20261228-34';
+} from './collection-ui.js?v=20261228-35';
+import { IceSoundEngine, SOUND_STORAGE_KEY } from './sound.js?v=20261228-35';
 
 const DEFAULT_3D_QUAT = quatFromEuler(
   DEFAULT_3D_POSE.rotX,
@@ -210,6 +211,7 @@ class SnowCrystalApp {
     this.renderer = new SnowCrystalRenderer(this.canvas, 520);
     this.gallery = new CrystalGallery();
     this.stampBook = new StampBook();
+    this.sound = new IceSoundEngine();
 
     this.isPlaying = true;
     this.speedKey = 'normal';
@@ -265,6 +267,7 @@ class SnowCrystalApp {
     this.renderAutoDriftButtons();
     this.renderPresetButtons();
     this.renderThemeButtons();
+    this.syncSoundVolumeUI();
     this.syncCanvasFrameBackdrop(this.activeThemeId);
     this.applyPreset(PRESETS[0], false);
     this.bindEvents();
@@ -320,6 +323,7 @@ class SnowCrystalApp {
       focusResetBtn: document.getElementById('focus-btn-reset'),
       focus3DBtn: document.getElementById('focus-btn-3d'),
       focusSlideshowBtn: document.getElementById('focus-btn-slideshow'),
+      focusSoundBtn: document.getElementById('focus-btn-sound'),
       focusSaveMenuBtn: document.getElementById('focus-btn-save-menu'),
       focusSavePopover: document.getElementById('focus-save-popover'),
       focusSaveBtn: document.getElementById('focus-btn-save'),
@@ -330,6 +334,9 @@ class SnowCrystalApp {
       lightBarActions: document.getElementById('light-bar-actions'),
       toggle3DBtn: document.getElementById('btn-toggle-3d'),
       slideshowBtn: document.getElementById('btn-slideshow'),
+      soundBtn: document.getElementById('btn-sound'),
+      soundVolumeSlider: document.getElementById('slider-sound-volume'),
+      soundVolumeValue: document.getElementById('value-sound-volume'),
       autoSpinBtn: document.getElementById('btn-auto-spin'),
       tiltSettingRow: document.getElementById('tilt-setting-row'),
       tiltSensorBtn: document.getElementById('btn-tilt-sensor'),
@@ -473,6 +480,8 @@ class SnowCrystalApp {
     this.els.focus3DBtn?.addEventListener('click', () => this.toggle3DMode());
     this.els.slideshowBtn?.addEventListener('click', () => this.toggleSlideshow());
     this.els.focusSlideshowBtn?.addEventListener('click', () => this.toggleSlideshow());
+    this.els.soundBtn?.addEventListener('click', () => this.toggleSound());
+    this.els.focusSoundBtn?.addEventListener('click', () => this.toggleSound());
     this.els.autoSpinBtn?.addEventListener('click', () => this.toggleAutoSpin());
 
     const tiltSupported = isTiltSensorSupported();
@@ -510,6 +519,9 @@ class SnowCrystalApp {
     });
     this.els.humiditySlider.addEventListener('input', (e) => {
       this.handleConditionInput({ humidity: parseInt(e.target.value, 10) });
+    });
+    this.els.soundVolumeSlider?.addEventListener('input', (e) => {
+      this.handleSoundVolumeInput(parseInt(e.target.value, 10));
     });
 
     for (const btn of this.els.speedButtons) {
@@ -558,6 +570,7 @@ class SnowCrystalApp {
 
   bindWindowAndKeyboardEvents() {
     document.addEventListener('pointerdown', (e) => {
+      this.sound.resumeFromUserGesture();
       const target = e.target;
       if (this.openSaveMenuKey !== null && !this.isInsideSaveMenu(target)) {
         this.closeSaveMenus();
@@ -579,6 +592,10 @@ class SnowCrystalApp {
         this.renderStamps();
         this.syncStageTrivia(true);
       }
+      if (e.key === SOUND_STORAGE_KEY || e.key === null) {
+        this.sound.syncVolumeFromStorage();
+        this.syncSoundVolumeUI();
+      }
     });
 
     window.addEventListener('resize', () => {
@@ -593,6 +610,7 @@ class SnowCrystalApp {
 
     document.addEventListener('visibilitychange', () => {
       if (document.hidden) {
+        this.sound.handleVisibilityChange(true);
         this.cancelCanvasDrag();
         this.clearSlideshowTimers();
         this.clearTiltTimeout();
@@ -600,6 +618,7 @@ class SnowCrystalApp {
         this.cancelPoseRender();
         this.lastSpinTime = null;
       } else {
+        this.sound.handleVisibilityChange(false);
         this.lastSpinTime = null;
         if (this.isTiltEnabled && !this.tiltReceived) {
           this.scheduleTiltTimeout();
@@ -618,6 +637,7 @@ class SnowCrystalApp {
     if (e.ctrlKey || e.metaKey || e.altKey) {
       return;
     }
+    this.sound.resumeFromUserGesture();
     const tag = e.target && e.target.tagName;
     if (tag && ['INPUT', 'TEXTAREA', 'SELECT'].includes(tag)) {
       return;
@@ -637,6 +657,9 @@ class SnowCrystalApp {
     } else if (e.key === 'f' || e.key === 'F') {
       if (e.repeat) return;
       this.setFocusMode(!this.isFocusMode);
+    } else if (e.key === 'm' || e.key === 'M') {
+      if (e.repeat) return;
+      this.toggleSound();
     } else if (e.key === 'Escape') {
       if (e.repeat) return;
       if (this.openSaveMenuKey !== null) {
@@ -815,6 +838,7 @@ class SnowCrystalApp {
       this.activePresetId = presetId;
     }
     this.sim.reset(conditions);
+    this.sound.resetGrowthChimeCooldown(900);
     this.syncSlidersFromSim();
     if (presetId !== null) {
       this.updateActivePresetUI();
@@ -1543,11 +1567,50 @@ class SnowCrystalApp {
     }
   }
 
+  syncSoundVolumeUI() {
+    if (this.els.soundVolumeSlider) {
+      this.els.soundVolumeSlider.value = String(this.sound.volume);
+    }
+    if (this.els.soundVolumeValue) {
+      this.els.soundVolumeValue.textContent = `${this.sound.volume}%`;
+    }
+  }
+
+  handleSoundVolumeInput(rawValue) {
+    if (this.isExporting) return;
+    this.sound.setVolume(rawValue);
+    this.syncSoundVolumeUI();
+  }
+
+  async toggleSound() {
+    if (this.isExporting) return;
+    if (this.sound.isEnabled) {
+      this.sound.disable();
+      this.updateLightControlsUI();
+      this.showToast('氷のサウンドをオフにしました');
+      return;
+    }
+
+    const enablePromise = this.sound.enable();
+    this.updateLightControlsUI();
+    const res = await enablePromise;
+    this.updateLightControlsUI();
+    if (!res.ok) {
+      this.showToast(res.reason || 'この環境ではサウンドを再生できません');
+      return;
+    }
+    if (this.sound.isEnabled && !res.cancelled) {
+      this.showToast('氷のサウンドをオンにしました');
+    }
+  }
+
   updateLightControlsUI() {
     syncToggleButton(this.els.toggle3DBtn, this.is3DMode);
     syncToggleButton(this.els.focus3DBtn, this.is3DMode);
     syncToggleButton(this.els.slideshowBtn, this.isSlideshowActive);
     syncToggleButton(this.els.focusSlideshowBtn, this.isSlideshowActive);
+    syncToggleButton(this.els.soundBtn, this.sound.isEnabled);
+    syncToggleButton(this.els.focusSoundBtn, this.sound.isEnabled);
     syncToggleButton(this.els.autoSpinBtn, this.isAutoSpinning);
     syncToggleButton(this.els.tiltSensorBtn, this.isTiltEnabled);
     if (this.canvas) {
@@ -1915,7 +1978,7 @@ class SnowCrystalApp {
   recordCurrentCrystalStamp() {
     const stampId = this.getCurrentStampId();
     const res = this.stampBook.record(stampId);
-    if (!res.ok) return;
+    if (!res.ok) return null;
 
     this.renderStamps();
     this.syncStageTrivia(true);
@@ -1930,7 +1993,7 @@ class SnowCrystalApp {
       this.showToast(
         `${prefix}ブラウザへ保存できませんでした（プライベートモードや容量不足の可能性があります）`
       );
-      return;
+      return res;
     }
 
     if (res.isFirstTime && !this.isUndoToastVisible) {
@@ -1942,6 +2005,7 @@ class SnowCrystalApp {
         );
       }
     }
+    return res;
   }
 
   saveToGallery() {
@@ -2013,6 +2077,12 @@ class SnowCrystalApp {
     }
     if (this.els.focus3DBtn) {
       this.els.focus3DBtn.disabled = disabled;
+    }
+    if (this.els.soundBtn) {
+      this.els.soundBtn.disabled = disabled;
+    }
+    if (this.els.focusSoundBtn) {
+      this.els.focusSoundBtn.disabled = disabled;
     }
     if (this.els.resetPoseBtn) {
       this.els.resetPoseBtn.disabled = disabled;
@@ -2170,8 +2240,19 @@ class SnowCrystalApp {
     }
     if (this.sim.isComplete) {
       this.updateAutoDriftUI();
-      this.recordCurrentCrystalStamp();
+      const stampRes = this.recordCurrentCrystalStamp();
+      this.sound.playCompleteChime({
+        temperature: this.sim.temperature,
+        humidity: this.sim.humidity,
+        isNewStamp: Boolean(stampRes?.isFirstTime),
+      });
       this.scheduleSlideshowAdvance(SLIDESHOW_CONFIG.dwellMs);
+    } else {
+      this.sound.maybePlayGrowthChime({
+        temperature: this.sim.temperature,
+        humidity: this.sim.humidity,
+        progress: this.sim.getProgress(),
+      });
     }
   }
 

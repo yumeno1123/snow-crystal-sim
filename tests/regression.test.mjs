@@ -2322,3 +2322,479 @@ test('#45 collection-ui.jsがスタンプ帳・豆知識・図鑑カードを安
   assert.equal(stampEls.stageTriviaTitle.textContent, STAMP_CATALOG[0].name);
   assert.equal(stampEls.stageTriviaStatus.textContent, '観測済み · 2回');
 });
+
+test('#46 静かな氷のサウンド（初期OFF・音量サニタイズ・チャイム間隔＆完成和音・非同期競合＆裏タブ復帰・UI接続）が機能する', async () => {
+  const {
+    IceSoundEngine,
+    SOUND_STORAGE_KEY,
+    DEFAULT_VOLUME,
+    MIN_VOLUME,
+    MAX_VOLUME,
+    sanitizeSoundVolume,
+    computeCrystalChimeFreq,
+  } = await import('../src/sound.js');
+
+  // 1. 音量サニタイズ（下限5%・上限100%・異常値は45%へ補正）
+  assert.equal(sanitizeSoundVolume(0), MIN_VOLUME);
+  assert.equal(sanitizeSoundVolume(-20), MIN_VOLUME);
+  assert.equal(sanitizeSoundVolume(150), MAX_VOLUME);
+  assert.equal(sanitizeSoundVolume(62.6), 63);
+  assert.equal(sanitizeSoundVolume(NaN), DEFAULT_VOLUME);
+  assert.equal(sanitizeSoundVolume(''), DEFAULT_VOLUME);
+  assert.equal(sanitizeSoundVolume(null), DEFAULT_VOLUME);
+  assert.equal(sanitizeSoundVolume(true), DEFAULT_VOLUME);
+
+  // 2. 気温・水蒸気による音程マッピング（低温ほど高音寄り・有限値）
+  const warmFreq = computeCrystalChimeFreq(-2.5, 36, 0);
+  const coldFreq = computeCrystalChimeFreq(-22.5, 60, 0);
+  assert.ok(Number.isFinite(warmFreq) && Number.isFinite(coldFreq));
+  assert.ok(coldFreq > warmFreq, `coldFreq(${coldFreq}) should be higher than warmFreq(${warmFreq})`);
+
+  // 3. Web Audio モック生成ヘルパー
+  function createMockAudioContext({ blockResume = false, deferredResume = null } = {}) {
+    const startedOscillators = [];
+    const createParam = (initial = 0) => ({
+      value: initial,
+      cancelScheduledValues() {},
+      setValueAtTime(v) {
+        this.value = v;
+      },
+      linearRampToValueAtTime(v) {
+        this.value = v;
+      },
+      exponentialRampToValueAtTime(v) {
+        this.value = v;
+      },
+    });
+    const ctx = {
+      state: 'suspended',
+      currentTime: 1.0,
+      sampleRate: 44100,
+      destination: {},
+      suspendCalls: 0,
+      resumeCalls: 0,
+      startedOscillators,
+      createGain() {
+        return {
+          gain: createParam(1),
+          connect() {},
+          disconnect() {},
+        };
+      },
+      createOscillator() {
+        const osc = {
+          type: 'sine',
+          frequency: createParam(440),
+          onended: null,
+          connect() {},
+          start(t) {
+            startedOscillators.push({ freq: this.frequency.value, startTime: t ?? 0 });
+          },
+          stop() {},
+        };
+        return osc;
+      },
+      createBuffer(channels, length) {
+        const buf = new Float32Array(length);
+        return {
+          getChannelData() {
+            return buf;
+          },
+        };
+      },
+      createBufferSource() {
+        return {
+          buffer: null,
+          loop: false,
+          connect() {},
+          start() {},
+        };
+      },
+      createBiquadFilter() {
+        return {
+          type: 'bandpass',
+          frequency: createParam(500),
+          Q: createParam(1),
+          connect() {},
+        };
+      },
+      resume() {
+        ctx.resumeCalls += 1;
+        if (deferredResume) {
+          return deferredResume.promise.then(() => {
+            if (!ctx._blockResume) ctx.state = 'running';
+          });
+        }
+        if (ctx._blockResume) {
+          return Promise.resolve();
+        }
+        ctx.state = 'running';
+        return Promise.resolve();
+      },
+      suspend() {
+        ctx.suspendCalls += 1;
+        ctx.state = 'suspended';
+        return Promise.resolve();
+      },
+      _blockResume: blockResume,
+    };
+    return ctx;
+  }
+
+  // 4. 初期OFF・破損JSON耐性・音量のみ保存（既存図鑑/スタンプキーへ非干渉）
+  const mockStorage = createStorageMock();
+  mockStorage.localStorage.setItem(SOUND_STORAGE_KEY, '{broken json');
+  let mockNow = 1000;
+  let createdCtx = null;
+  const engine = new IceSoundEngine({
+    storage: mockStorage.localStorage,
+    audioContextFactory: () => {
+      createdCtx = createMockAudioContext();
+      return createdCtx;
+    },
+    now: () => mockNow,
+  });
+  assert.equal(engine.isEnabled, false);
+  assert.equal(engine.volume, DEFAULT_VOLUME);
+  assert.equal(engine.setVolume(72), 72);
+
+  // 新インスタンスでも音量は引き継がれ、ON/OFFは必ずOFF開始
+  const engineReloaded = new IceSoundEngine({
+    storage: mockStorage.localStorage,
+    audioContextFactory: () => {
+      createdCtx = createMockAudioContext();
+      return createdCtx;
+    },
+    now: () => mockNow,
+  });
+  assert.equal(engineReloaded.isEnabled, false);
+  assert.equal(engineReloaded.volume, 72);
+
+  // 5. enable()・成長チャイムの時間間隔制御・完成和音（通常3音 vs 新スタンプ4音）
+  const enabledRes = await engineReloaded.enable();
+  assert.equal(enabledRes.ok, true);
+  assert.equal(engineReloaded.isEnabled, true);
+  assert.equal(createdCtx.state, 'running');
+
+  // ON直後はクールダウン中で成長チャイムが連打されない
+  assert.equal(
+    engineReloaded.maybePlayGrowthChime({ temperature: -15, humidity: 80, progress: 0.2 }),
+    false
+  );
+  mockNow += 2500;
+  assert.equal(
+    engineReloaded.maybePlayGrowthChime({ temperature: -15, humidity: 80, progress: 0.4 }),
+    true
+  );
+  // 直後フレーム（fastモード想定）では再度クールダウンで抑止
+  mockNow += 16;
+  assert.equal(
+    engineReloaded.maybePlayGrowthChime({ temperature: -15, humidity: 80, progress: 0.6 }),
+    false
+  );
+
+  // 完成和音：通常は3音（各2オシレータ=6） / 新スタンプ時は4音（各2オシレータ=8）
+  const beforeNormal = createdCtx.startedOscillators.length;
+  assert.equal(
+    engineReloaded.playCompleteChime({ temperature: -15, humidity: 76, isNewStamp: false }),
+    true
+  );
+  assert.equal(createdCtx.startedOscillators.length - beforeNormal, 6);
+
+  const beforeStamp = createdCtx.startedOscillators.length;
+  assert.equal(
+    engineReloaded.playCompleteChime({ temperature: -22, humidity: 60, isNewStamp: true }),
+    true
+  );
+  assert.equal(createdCtx.startedOscillators.length - beforeStamp, 8);
+
+  // 6. 裏タブ遷移→モバイル復帰ブロック時のユーザー操作での自動再開
+  await engineReloaded.handleVisibilityChange(true);
+  assert.equal(createdCtx.state, 'suspended');
+  assert.equal(
+    engineReloaded.maybePlayGrowthChime({ temperature: -15, humidity: 80, progress: 0.8 }),
+    false
+  );
+
+  createdCtx._blockResume = true;
+  await engineReloaded.handleVisibilityChange(false);
+  assert.equal(engineReloaded.isEnabled, true);
+  assert.equal(engineReloaded.needsUserGestureResume, true);
+
+  createdCtx._blockResume = false;
+  const recovered = await engineReloaded.resumeFromUserGesture();
+  assert.equal(recovered, true);
+  assert.equal(engineReloaded.needsUserGestureResume, false);
+  assert.equal(createdCtx.state, 'running');
+
+  // 7. 非同期resume解決前にdisable()しても意図せず鳴り出さない競合ガード
+  let resolveDeferred;
+  const deferred = {
+    promise: new Promise((resolve) => {
+      resolveDeferred = resolve;
+    }),
+  };
+  let raceCtx = null;
+  const raceEngine = new IceSoundEngine({
+    storage: mockStorage.localStorage,
+    audioContextFactory: () => {
+      raceCtx = createMockAudioContext({ deferredResume: deferred });
+      return raceCtx;
+    },
+    now: () => mockNow,
+  });
+  const enablePromise = raceEngine.enable();
+  raceEngine.disable();
+  resolveDeferred();
+  const raceRes = await enablePromise;
+  assert.equal(raceRes.cancelled, true);
+  assert.equal(raceEngine.isEnabled, false);
+  assert.equal(raceCtx.state, 'suspended');
+
+  // 8. Web Audio 非対応環境での安全なフォールバック
+  const unsupported = new IceSoundEngine({
+    storage: null,
+    audioContextFactory: null,
+  });
+  const failRes = await unsupported.enable();
+  assert.equal(failRes.ok, false);
+  assert.equal(unsupported.isEnabled, false);
+
+  // 9. HTML・CSS・main.jsのUI接続契約チェック
+  const html = fs.readFileSync(path.join(ROOT_DIR, 'index.html'), 'utf8');
+  const mainJs = fs.readFileSync(path.join(ROOT_DIR, 'src/main.js'), 'utf8');
+  assert.match(html, /id="btn-sound"[^>]*aria-pressed="false"/);
+  assert.match(html, /id="focus-btn-sound"[^>]*aria-pressed="false"/);
+  assert.match(html, /id="slider-sound-volume"[^>]*min="5"[^>]*max="100"/);
+  assert.match(mainJs, /new IceSoundEngine\(\)/);
+  assert.match(mainJs, /e\.key === 'm' \|\| e\.key === 'M'/);
+  assert.match(mainJs, /this\.sound\.handleVisibilityChange\(true\)/);
+  assert.match(mainJs, /this\.sound\.playCompleteChime\(/);
+  assert.match(mainJs, /this\.sound\.maybePlayGrowthChime\(/);
+
+  // 後始末（disableタイマーを残さない）
+  engineReloaded.disable();
+  engineReloaded.clearSuspendTimer();
+  raceEngine.clearSuspendTimer();
+});
+
+test('#47 第3回隠れバグ監査修正7件（ON連打無音化防止・OFF直後裏タブ停止・保留復帰＆interrupted回復・音量ランプ保持・ループ継ぎ目・複数タブ同期・closed再構築）', async () => {
+  const { IceSoundEngine, SOUND_STORAGE_KEY } = await import('../src/sound.js');
+
+  function makeAudioCtx(opts = {}) {
+    const calls = [];
+    const createParam = (initial = 0) => ({
+      value: initial,
+      cancelAndHoldAtTime: opts.supportsCancelAndHold
+        ? (t) => calls.push({ op: 'cancelAndHold', t })
+        : undefined,
+      cancelScheduledValues(t) {
+        calls.push({ op: 'cancelScheduled', t, valueAtCall: this.value });
+        // 実Web Audio仕様を再現：cancel時に古い値へ戻る
+        this.value = 0.0001;
+      },
+      setValueAtTime(v, t) {
+        calls.push({ op: 'setValue', v, t });
+        this.value = v;
+      },
+      linearRampToValueAtTime(v, t) {
+        calls.push({ op: 'linearRamp', v, t });
+        this.value = v;
+      },
+      exponentialRampToValueAtTime(v, t) {
+        this.value = v;
+      },
+    });
+    const resumeHandlers = opts.resumeHandlers || [];
+    const ctx = {
+      state: 'suspended',
+      currentTime: 2.0,
+      sampleRate: 44100,
+      destination: {},
+      suspendCalls: 0,
+      calls,
+      noiseData: null,
+      createGain() {
+        return { gain: createParam(1), connect() {}, disconnect() {} };
+      },
+      createOscillator() {
+        return {
+          type: 'sine',
+          frequency: createParam(440),
+          onended: null,
+          connect() {},
+          start() {},
+          stop() {},
+        };
+      },
+      createBuffer(_ch, len) {
+        const buf = new Float32Array(len);
+        ctx.noiseData = buf;
+        return { getChannelData: () => buf };
+      },
+      createBufferSource() {
+        return { buffer: null, loop: false, connect() {}, start() {} };
+      },
+      createBiquadFilter() {
+        return { type: 'bandpass', frequency: createParam(500), Q: createParam(1), connect() {} };
+      },
+      resume() {
+        if (resumeHandlers.length > 0) {
+          return resumeHandlers.shift()(ctx);
+        }
+        ctx.state = 'running';
+        return Promise.resolve();
+      },
+      suspend() {
+        ctx.suspendCalls += 1;
+        ctx.state = 'suspended';
+        return Promise.resolve();
+      },
+    };
+    return ctx;
+  }
+
+  // #1: ON -> OFF -> すぐON で1回目の古いresumeが後から完了しても最新ONが停止されない
+  let resolveFirst;
+  const ctx1 = makeAudioCtx({
+    resumeHandlers: [
+      (c) =>
+        new Promise((resolve) => {
+          resolveFirst = () => {
+            c.state = 'running';
+            resolve();
+          };
+        }),
+      (c) => {
+        c.state = 'running';
+        return Promise.resolve();
+      },
+    ],
+  });
+  const e1 = new IceSoundEngine({ storage: null, audioContextFactory: () => ctx1 });
+  const p1 = e1.enable();
+  e1.disable();
+  const res2 = await e1.enable();
+  assert.equal(res2.ok, true);
+  assert.equal(ctx1.state, 'running');
+  resolveFirst();
+  const res1 = await p1;
+  assert.equal(res1.cancelled, true);
+  assert.equal(e1.isEnabled, true);
+  assert.equal(ctx1.state, 'running', '古いenable完了が最新ONを停止してはいけない');
+
+  // #2: OFF直後（260ms以内）に裏タブへ移っても確実にsuspendが呼ばれる
+  const suspendBefore = ctx1.suspendCalls;
+  e1.disable();
+  await e1.handleVisibilityChange(true);
+  assert.equal(ctx1.suspendCalls, suspendBefore + 1);
+  assert.equal(ctx1.state, 'suspended');
+  e1.clearSuspendTimer();
+
+  // #3: 裏タブ復帰のresumeが保留中でもタップで再開でき、iOS interruptedからも回復できる
+  let pendingResolve;
+  const ctx3 = makeAudioCtx({
+    resumeHandlers: [
+      (c) => {
+        c.state = 'running';
+        return Promise.resolve();
+      },
+      // 2回目（visibility復帰）は保留されたまま
+      () =>
+        new Promise((resolve) => {
+          pendingResolve = resolve;
+        }),
+      // 3回目（ユーザー操作）で成功
+      (c) => {
+        c.state = 'running';
+        return Promise.resolve();
+      },
+      // 4回目（interruptedからのユーザー操作）で成功
+      (c) => {
+        c.state = 'running';
+        return Promise.resolve();
+      },
+    ],
+  });
+  const e3 = new IceSoundEngine({ storage: null, audioContextFactory: () => ctx3 });
+  await e3.enable();
+  await e3.handleVisibilityChange(true);
+  const visPromise = e3.handleVisibilityChange(false);
+  assert.equal(e3.needsUserGestureResume, true);
+  const gestured = await e3.resumeFromUserGesture();
+  assert.equal(gestured, true);
+  assert.equal(ctx3.state, 'running');
+  pendingResolve();
+  await visPromise;
+
+  // visibilitychange無しの iOS interrupted 遷移でもユーザー操作で復帰
+  ctx3.state = 'interrupted';
+  const recoveredInterrupted = await e3.resumeFromUserGesture();
+  assert.equal(recoveredInterrupted, true);
+  assert.equal(ctx3.state, 'running');
+  e3.disable();
+  e3.clearSuspendTimer();
+
+  // #4: rampParamがcancelScheduledValuesの前に現在値を保持する（およびcancelAndHoldAtTime優先）
+  const ctx4a = makeAudioCtx({ supportsCancelAndHold: false });
+  const e4a = new IceSoundEngine({ storage: null, audioContextFactory: () => ctx4a });
+  await e4a.enable();
+  e4a.masterGain.gain.value = 0.25;
+  ctx4a.calls.length = 0;
+  e4a.rampParam(e4a.masterGain.gain, 0.35, 0.08);
+  const setOp = ctx4a.calls.find((c) => c.op === 'setValue');
+  assert.ok(setOp && Math.abs(setOp.v - 0.25) < 1e-6, 'キャンセル前の現在値0.25を引き継ぐこと');
+  e4a.disable();
+  e4a.clearSuspendTimer();
+
+  const ctx4b = makeAudioCtx({ supportsCancelAndHold: true });
+  const e4b = new IceSoundEngine({ storage: null, audioContextFactory: () => ctx4b });
+  await e4b.enable();
+  ctx4b.calls.length = 0;
+  e4b.rampParam(e4b.masterGain.gain, 0.3, 0.08);
+  assert.ok(ctx4b.calls.some((c) => c.op === 'cancelAndHold'));
+  e4b.disable();
+  e4b.clearSuspendTimer();
+
+  // #5: 冬の空気音ループ継ぎ目が不連続ジャンプせず滑らか（先頭値と末尾値の差が極小）
+  assert.ok(ctx1.noiseData && ctx1.noiseData.length > 4096);
+  const seamDiff = Math.abs(ctx1.noiseData[0] - ctx1.noiseData[ctx1.noiseData.length - 1]);
+  assert.ok(seamDiff < 0.08, `seamDiff(${seamDiff}) should be smooth across loop boundary`);
+
+  // #6: 別タブ同期（syncVolumeFromStorage）＆ main.js storageイベント・即時UI反映
+  const mockStorage = createStorageMock();
+  const ctx6 = makeAudioCtx();
+  const e6 = new IceSoundEngine({ storage: mockStorage.localStorage, audioContextFactory: () => ctx6 });
+  await e6.enable();
+  mockStorage.localStorage.setItem(SOUND_STORAGE_KEY, JSON.stringify({ volume: 85 }));
+  assert.equal(e6.syncVolumeFromStorage(), 85);
+  assert.equal(e6.volume, 85);
+  e6.disable();
+  e6.clearSuspendTimer();
+
+  const mainJs = fs.readFileSync(path.join(ROOT_DIR, 'src/main.js'), 'utf8');
+  assert.match(mainJs, /e\.key === SOUND_STORAGE_KEY \|\| e\.key === null/);
+  assert.match(mainJs, /this\.sound\.syncVolumeFromStorage\(\)/);
+  assert.match(mainJs, /const enablePromise = this\.sound\.enable\(\);\s*this\.updateLightControlsUI\(\);/);
+
+  // #7: AudioContext が closed になったら再生成して復旧できる＆README記載あり
+  let createdCount = 0;
+  const e7 = new IceSoundEngine({
+    storage: null,
+    audioContextFactory: () => {
+      createdCount += 1;
+      return makeAudioCtx();
+    },
+  });
+  await e7.enable();
+  assert.equal(createdCount, 1);
+  e7.ctx.state = 'closed';
+  const reEnabled = await e7.enable();
+  assert.equal(reEnabled.ok, true);
+  assert.equal(createdCount, 2);
+  e7.disable();
+  e7.clearSuspendTimer();
+
+  const readme = fs.readFileSync(path.join(ROOT_DIR, 'README.md'), 'utf8');
+  assert.match(readme, /サウンド音量/);
+});
