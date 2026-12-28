@@ -1,4 +1,4 @@
-import { getAutoDriftMode } from './presets.js?v=20261228-22';
+import { getAutoDriftMode } from './presets.js?v=20261228-23';
 
 const SQRT3_HALF = Math.sqrt(3) / 2;
 const TEMP_MIN = -25;
@@ -734,6 +734,7 @@ export class SnowCrystalSimulation {
 
   getProgress() {
     if (this.isComplete) return 1;
+    if (this.stepCount === 0) return 0;
     const target = Math.max(1, this.radius - STOP_MARGIN);
     const radiusProg = clamp(this.maxFrozenRadius / target, 0, MAX_INCOMPLETE_PROGRESS);
     const stepProg = clamp(this.stepCount / MAX_STEPS, 0, MAX_INCOMPLETE_PROGRESS);

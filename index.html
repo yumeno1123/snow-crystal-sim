@@ -4,7 +4,7 @@
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <title>Snow Crystal Atelier｜雪の結晶シミュレーター</title>
-    <link rel="stylesheet" href="./style.css?v=20261228-22" />
+    <link rel="stylesheet" href="./style.css?v=20261228-23" />
   </head>
   <body>
     <div class="app-shell">
@@ -26,7 +26,16 @@
                     <span id="status-dot" class="status-dot" data-state="growing" aria-hidden="true"></span>
                     <span id="status-text">成長中 · 0%</span>
                   </div>
-                  <span id="crystal-name-badge" class="crystal-name-badge">樹枝状</span>
+                  <button
+                    id="crystal-name-badge"
+                    type="button"
+                    class="crystal-name-badge"
+                    aria-expanded="false"
+                    aria-controls="stage-trivia-card"
+                    title="タップしてこの結晶の豆知識を読む"
+                  >
+                    樹枝状
+                  </button>
                 </div>
                 <span id="condition-readout" class="condition-readout">-14.5℃ / 水蒸気 76%</span>
               </div>
@@ -41,6 +50,37 @@
                 data-state="growing"
               >
                 <div id="growth-meter-fill" class="growth-meter-fill"></div>
+              </div>
+              <div
+                id="stage-trivia-card"
+                class="stage-trivia-card"
+                role="region"
+                aria-label="いまの結晶の豆知識"
+                hidden
+              >
+                <div class="stage-trivia-head">
+                  <div class="stage-trivia-title-wrap">
+                    <strong id="stage-trivia-title" class="stage-trivia-title">樹枝状</strong>
+                    <span id="stage-trivia-status" class="stamp-status-pill" data-collected="false">
+                      未観測
+                    </span>
+                  </div>
+                  <button
+                    id="btn-stage-trivia-close"
+                    type="button"
+                    class="stage-trivia-close"
+                    aria-label="豆知識を閉じる"
+                  >
+                    ×
+                  </button>
+                </div>
+                <p id="stage-trivia-body" class="stage-trivia-body"></p>
+                <div class="stage-trivia-foot">
+                  <span id="stage-trivia-cond" class="stage-trivia-cond"></span>
+                  <button id="btn-open-stamp-book" type="button" class="btn-inline">
+                    スタンプ帳を見る
+                  </button>
+                </div>
               </div>
             </div>
 
@@ -261,6 +301,42 @@
         </aside>
       </main>
 
+      <!-- 観測スタンプ帳セクション -->
+      <section id="stamp-section" class="stamp-section" aria-label="観測スタンプ帳と結晶の豆知識">
+        <div class="section-head">
+          <div>
+            <h2 class="section-title">観測スタンプ帳</h2>
+            <p class="section-hint">
+              結晶が100%まで育つと自動で押印されます。スタンプを押すと豆知識が読めます。
+            </p>
+          </div>
+          <span id="stamp-count" class="count-badge stamp-count-badge" data-complete="false">
+            0 / 10
+          </span>
+        </div>
+
+        <div id="stamp-grid" class="stamp-grid" role="group" aria-label="観測スタンプ一覧"></div>
+
+        <div id="stamp-detail" class="stamp-detail" aria-live="polite">
+          <div class="stamp-detail-head">
+            <div class="stamp-detail-title-group">
+              <h3 id="stamp-detail-name" class="stamp-detail-name">樹枝状</h3>
+              <span id="stamp-detail-status" class="stamp-status-pill" data-collected="false">
+                未観測
+              </span>
+            </div>
+            <span id="stamp-detail-cond" class="stamp-detail-cond">-14.5℃ / 水蒸気 76%</span>
+          </div>
+          <p id="stamp-detail-trivia" class="stamp-detail-trivia"></p>
+          <div class="stamp-detail-foot">
+            <p id="stamp-detail-hint" class="stamp-detail-hint"></p>
+            <button id="btn-stamp-grow" type="button" class="btn btn-secondary stamp-grow-btn">
+              この条件で育てる
+            </button>
+          </div>
+        </div>
+      </section>
+
       <!-- ミニ図鑑セクション -->
       <section class="gallery-section" aria-label="保存した雪の結晶ミニ図鑑">
         <div class="section-head">
@@ -318,6 +394,6 @@
       <button id="toast-undo" type="button" class="toast-undo" hidden>元に戻す</button>
     </div>
 
-    <script type="module" src="./src/main.js?v=20261228-22"></script>
+    <script type="module" src="./src/main.js?v=20261228-23"></script>
   </body>
 </html>

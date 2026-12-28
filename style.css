@@ -174,6 +174,7 @@ input {
 }
 
 .stage-head {
+  position: relative;
   display: flex;
   flex-direction: column;
   gap: 6px;
@@ -196,17 +197,122 @@ input {
 }
 
 .crystal-name-badge {
-  padding: 1px 8px;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 2px 9px;
   border-radius: 999px;
   border: 1px solid var(--border-subtle);
   background: var(--bg-surface);
   color: var(--text-secondary);
+  font-family: inherit;
   font-size: 0.76rem;
   font-weight: 500;
+  line-height: 1.4;
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
-  max-width: 136px;
+  max-width: 152px;
+  cursor: pointer;
+  transition: border-color 0.16s ease, background-color 0.16s ease, color 0.16s ease;
+}
+
+.crystal-name-badge::after {
+  content: 'ⓘ';
+  font-size: 0.7rem;
+  opacity: 0.65;
+  flex-shrink: 0;
+}
+
+.crystal-name-badge:hover {
+  border-color: var(--border-strong);
+  color: var(--text-primary);
+}
+
+.crystal-name-badge[aria-expanded='true'] {
+  border-color: var(--border-strong);
+  background: var(--accent-soft);
+  color: var(--text-primary);
+}
+
+.stage-trivia-card {
+  margin-top: 2px;
+  padding: 12px 14px;
+  border-radius: var(--radius-md);
+  border: 1px solid var(--border-strong);
+  background: rgba(14, 24, 42, 0.92);
+  backdrop-filter: blur(10px);
+  box-shadow: 0 10px 28px rgba(3, 8, 18, 0.42);
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.stage-trivia-card[hidden] {
+  display: none;
+}
+
+.stage-trivia-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.stage-trivia-title-wrap {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+
+.stage-trivia-title {
+  font-size: 0.9rem;
+  font-weight: 600;
+  color: var(--text-primary);
+}
+
+.stage-trivia-close {
+  width: 28px;
+  height: 28px;
+  border: 1px solid var(--border-subtle);
+  border-radius: 999px;
+  background: transparent;
+  color: var(--text-secondary);
+  font-size: 1rem;
+  line-height: 1;
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  transition: border-color 0.16s ease, color 0.16s ease;
+}
+
+.stage-trivia-close:hover {
+  border-color: var(--border-strong);
+  color: var(--text-primary);
+}
+
+.stage-trivia-body {
+  margin: 0;
+  font-size: 0.83rem;
+  line-height: 1.62;
+  color: var(--text-primary);
+}
+
+.stage-trivia-foot {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.stage-trivia-cond {
+  font-size: 0.76rem;
+  color: var(--text-muted);
+  font-variant-numeric: tabular-nums;
 }
 
 .growth-meter {
@@ -1024,6 +1130,212 @@ body.focus-mode #crystal-canvas {
   font-weight: 600;
 }
 
+/* 観測スタンプ帳 */
+.stamp-section {
+  margin-top: 40px;
+  padding-top: 28px;
+  border-top: 1px solid var(--border-subtle);
+}
+
+.stamp-count-badge[data-complete='true'] {
+  color: var(--accent);
+  font-weight: 600;
+}
+
+.stamp-grid {
+  margin-top: 16px;
+  display: grid;
+  grid-template-columns: repeat(5, minmax(0, 1fr));
+  gap: 10px;
+}
+
+.stamp-card {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 6px;
+  padding: 12px 10px 10px;
+  border-radius: var(--radius-md);
+  border: 1px solid var(--border-subtle);
+  background: var(--bg-surface);
+  color: var(--text-muted);
+  font-family: inherit;
+  text-align: center;
+  cursor: pointer;
+  transition: border-color 0.16s ease, background-color 0.16s ease, transform 0.16s ease,
+    color 0.16s ease;
+}
+
+.stamp-card:hover {
+  border-color: var(--border-strong);
+  transform: translateY(-1px);
+}
+
+.stamp-card.is-collected {
+  color: var(--text-primary);
+  background: rgba(24, 38, 62, 0.72);
+  border-color: rgba(146, 200, 255, 0.28);
+}
+
+.stamp-card.is-selected {
+  border-color: var(--border-strong);
+  box-shadow: 0 0 0 1px var(--border-strong);
+}
+
+.stamp-icon-wrap {
+  width: 38px;
+  height: 38px;
+  border-radius: 999px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  background: rgba(148, 178, 212, 0.08);
+  color: rgba(170, 194, 224, 0.42);
+  flex-shrink: 0;
+  transition: background-color 0.16s ease, color 0.16s ease;
+}
+
+.stamp-card.is-collected .stamp-icon-wrap {
+  background: rgba(138, 198, 255, 0.16);
+  color: #cfe8ff;
+}
+
+.stamp-icon {
+  width: 28px;
+  height: 28px;
+  display: block;
+}
+
+.stamp-card-text {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+  width: 100%;
+}
+
+.stamp-card-name {
+  font-size: 0.82rem;
+  font-weight: 600;
+  line-height: 1.25;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.stamp-card-sub {
+  font-size: 0.7rem;
+  color: var(--text-muted);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.stamp-card-mark {
+  position: absolute;
+  top: 6px;
+  right: 6px;
+  padding: 1px 6px;
+  border-radius: 999px;
+  font-size: 0.66rem;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  background: rgba(148, 178, 212, 0.12);
+  color: var(--text-muted);
+}
+
+.stamp-card.is-collected .stamp-card-mark {
+  background: rgba(138, 198, 255, 0.22);
+  color: #d8eeff;
+}
+
+.stamp-detail {
+  margin-top: 14px;
+  padding: 16px 18px;
+  border-radius: var(--radius-md);
+  border: 1px solid var(--border-subtle);
+  background: var(--bg-surface);
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.stamp-detail-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px 12px;
+  flex-wrap: wrap;
+}
+
+.stamp-detail-title-group {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.stamp-detail-name {
+  margin: 0;
+  font-size: 0.98rem;
+  font-weight: 600;
+  color: var(--text-primary);
+}
+
+.stamp-status-pill {
+  padding: 2px 8px;
+  border-radius: 999px;
+  font-size: 0.72rem;
+  font-weight: 500;
+  border: 1px solid var(--border-subtle);
+  color: var(--text-muted);
+  background: rgba(148, 178, 212, 0.08);
+  font-variant-numeric: tabular-nums;
+}
+
+.stamp-status-pill[data-collected='true'] {
+  border-color: var(--border-strong);
+  background: var(--accent-soft);
+  color: #d8eeff;
+}
+
+.stamp-detail-cond {
+  font-size: 0.78rem;
+  color: var(--text-secondary);
+  font-variant-numeric: tabular-nums;
+}
+
+.stamp-detail-trivia {
+  margin: 0;
+  font-size: 0.88rem;
+  line-height: 1.7;
+  color: var(--text-primary);
+}
+
+.stamp-detail-foot {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px 16px;
+  flex-wrap: wrap;
+  padding-top: 4px;
+  border-top: 1px solid rgba(186, 210, 240, 0.08);
+}
+
+.stamp-detail-hint {
+  margin: 0;
+  font-size: 0.78rem;
+  color: var(--text-secondary);
+  flex: 1 1 220px;
+}
+
+.stamp-grow-btn {
+  min-height: 36px;
+  padding: 0 14px;
+  font-size: 0.82rem;
+  white-space: nowrap;
+}
+
 /* ミニ図鑑 */
 .gallery-section {
   margin-top: 40px;
@@ -1160,9 +1472,19 @@ body.focus-mode #crystal-canvas {
 
 body.focus-mode .app-header,
 body.focus-mode .control-column,
+body.focus-mode .stamp-section,
 body.focus-mode .gallery-section,
 body.focus-mode .action-bar {
   display: none;
+}
+
+body.focus-mode .stage-trivia-card {
+  position: absolute;
+  top: calc(100% + 6px);
+  left: 0;
+  right: 0;
+  z-index: 25;
+  margin-top: 0;
 }
 
 body.focus-mode .app-shell {
@@ -1480,6 +1802,49 @@ body.focus-mode .toast {
 
   body.focus-mode .toast {
     bottom: 140px;
+  }
+
+  .stamp-section {
+    margin-top: 28px;
+    padding-top: 22px;
+  }
+
+  .stamp-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 8px;
+  }
+
+  .stamp-card {
+    flex-direction: row;
+    align-items: center;
+    text-align: left;
+    min-height: 54px;
+    padding: 8px 10px;
+    gap: 8px;
+  }
+
+  .stamp-icon-wrap {
+    width: 32px;
+    height: 32px;
+  }
+
+  .stamp-icon {
+    width: 24px;
+    height: 24px;
+  }
+
+  .stamp-card-mark {
+    position: static;
+    margin-left: auto;
+    flex-shrink: 0;
+  }
+
+  .stamp-detail {
+    padding: 14px;
+  }
+
+  .stamp-grow-btn {
+    width: 100%;
   }
 }
 

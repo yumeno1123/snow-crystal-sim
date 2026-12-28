@@ -1543,3 +1543,264 @@ test('#37 自動鑑賞（エンドレス雪結晶スライドショー）の巡�
   assert.match(mainJs, /syncCanvasFrameBackdrop\(themeId\)/);
   assert.match(mainJs, /resumeAutoDrift\(\)\s*\{\s*if\s*\(this\.isExporting\)\s*return;\s*this\.stopSlideshow\(false\);/s);
 });
+
+test('#38 観測スタンプ帳（全10種）と豆知識・自動押印・例外処理が整っている', async () => {
+  const {
+    STAMP_STORAGE_KEY,
+    STAMP_CATALOG,
+    classifyPresetByCondition,
+    classifyCrystalStamp,
+    StampBook,
+  } = await import('../src/stamps.js');
+
+  // 1. 全10種の一意性と代表6種の全域カバー
+  assert.equal(STAMP_CATALOG.length, 10);
+  assert.equal(new Set(STAMP_CATALOG.map((s) => s.id)).size, 10);
+  const presetIds = new Set(PRESETS.map((p) => p.id));
+  for (const preset of PRESETS) {
+    assert.equal(classifyPresetByCondition(preset.temperature, preset.humidity), preset.id);
+  }
+  for (let t = -25; t <= -1; t += 0.5) {
+    for (let h = 20; h <= 100; h += 5) {
+      const id = classifyPresetByCondition(t, h);
+      assert.ok(presetIds.has(id), `範囲外分類: ${t}℃ / ${h}% -> ${id}`);
+    }
+  }
+  assert.equal(classifyPresetByCondition(-15, 30), 'plate');
+  assert.equal(classifyPresetByCondition(-16, 95), 'fern');
+  assert.equal(classifyPresetByCondition(-2, 90), 'plate');
+
+  // 2. 分類優先順位（コース継続／コース途中手動変更／序盤リセット／図鑑リプレイ）
+  assert.equal(
+    classifyCrystalStamp({
+      activePresetId: 'custom',
+      autoDriftMode: 'plate-to-dendrite',
+      isAutoDriftSuspended: false,
+      isReplay: false,
+      wasModifiedMidGrowth: true,
+      temperature: -15,
+      humidity: 80,
+    }),
+    'plate-to-dendrite'
+  );
+  assert.equal(
+    classifyCrystalStamp({
+      activePresetId: 'custom',
+      autoDriftMode: 'plate-to-dendrite',
+      isAutoDriftSuspended: true,
+      isReplay: false,
+      wasModifiedMidGrowth: true,
+      temperature: -15,
+      humidity: 80,
+    }),
+    'journey-hybrid'
+  );
+  assert.equal(
+    classifyCrystalStamp({
+      activePresetId: 'custom',
+      autoDriftMode: 'plate-to-dendrite',
+      isAutoDriftSuspended: true,
+      isReplay: false,
+      wasModifiedMidGrowth: false,
+      temperature: -22,
+      humidity: 60,
+    }),
+    'cold-plate'
+  );
+  assert.equal(
+    classifyCrystalStamp({
+      activePresetId: 'custom',
+      autoDriftMode: 'wander',
+      isAutoDriftSuspended: false,
+      isReplay: false,
+      wasModifiedMidGrowth: false,
+      temperature: -14.5,
+      humidity: 76,
+    }),
+    'journey-hybrid'
+  );
+  assert.equal(
+    classifyCrystalStamp({
+      activePresetId: 'custom',
+      autoDriftMode: 'plate-to-dendrite',
+      isAutoDriftSuspended: false,
+      isReplay: true,
+      wasModifiedMidGrowth: true,
+      temperature: -15,
+      humidity: 80,
+    }),
+    'journey-hybrid'
+  );
+
+  // 3. StampBook 永続化・既存図鑑キー非干渉・破損耐性・書込不可時のセッション保持
+  assert.notEqual(STAMP_STORAGE_KEY, STORAGE_KEY);
+  const store = new Map();
+  let failWrites = false;
+  globalThis.window = {
+    localStorage: {
+      getItem: (k) => (store.has(k) ? store.get(k) : null),
+      setItem: (k, v) => {
+        if (failWrites) {
+          const err = new Error('QuotaExceededError');
+          err.name = 'QuotaExceededError';
+          throw err;
+        }
+        store.set(k, String(v));
+      },
+      removeItem: (k) => store.delete(k),
+    },
+  };
+
+  store.set(STORAGE_KEY, JSON.stringify([{ id: 'keep_me' }]));
+  store.set(
+    STAMP_STORAGE_KEY,
+    JSON.stringify({
+      version: 1,
+      stamps: {
+        dendrite: { firstCollectedAt: '2026-12-28T00:00:00Z', count: 2 },
+        unknown_id: { firstCollectedAt: '2026-12-28T00:00:00Z', count: 9 },
+        plate: { firstCollectedAt: '2026-12-28T00:00:00Z', count: -1 },
+      },
+    })
+  );
+
+  const book = new StampBook();
+  assert.equal(book.getCollectedCount(), 1);
+  assert.equal(book.getRecord('dendrite').count, 2);
+
+  const repeatRes = book.record('dendrite');
+  assert.equal(repeatRes.isFirstTime, false);
+  assert.equal(repeatRes.record.count, 3);
+
+  const firstRes = book.record('plate');
+  assert.equal(firstRes.isFirstTime, true);
+  assert.equal(firstRes.totalCollected, 2);
+
+  // 既存図鑑キーが一切書き換わっていないこと
+  assert.equal(store.get(STORAGE_KEY), JSON.stringify([{ id: 'keep_me' }]));
+
+  // 書込不可（容量不足等）になってもセッション内のスタンプが消えないこと
+  failWrites = true;
+  const offline1 = book.record('fern');
+  assert.equal(offline1.ok, true);
+  assert.equal(offline1.persisted, false);
+  assert.equal(book.getCollectedCount(), 3);
+  const offline2 = book.record('cold-plate');
+  assert.equal(offline2.ok, true);
+  assert.equal(book.has('fern'), true);
+  assert.equal(book.has('cold-plate'), true);
+  assert.equal(book.getCollectedCount(), 4);
+
+  // 4. HTML / CSS / main.js 連携の検証
+  const html = fs.readFileSync(path.join(ROOT_DIR, 'index.html'), 'utf8');
+  const css = fs.readFileSync(path.join(ROOT_DIR, 'style.css'), 'utf8');
+  const mainJs = fs.readFileSync(path.join(ROOT_DIR, 'src/main.js'), 'utf8');
+
+  assert.match(html, /<button[\s\S]*?id="crystal-name-badge"[\s\S]*?aria-controls="stage-trivia-card"/);
+  assert.match(html, /id="stage-trivia-card"[\s\S]*?hidden/);
+  assert.match(html, /id="stamp-section"[\s\S]*?観測スタンプ帳/);
+  assert.match(css, /body\.focus-mode\s+\.stamp-section/);
+  assert.match(css, /body\.focus-mode\s+\.stage-trivia-card\s*\{[^}]*position:\s*absolute;/s);
+  assert.match(
+    css,
+    /@media\s*\(max-width:\s*860px\)[\s\S]*?\.stamp-grid\s*\{[^}]*repeat\(2,\s*minmax\(0,\s*1fr\)\)/s
+  );
+  assert.match(
+    mainJs,
+    /e\.key === 'Escape'[\s\S]*?if \(this\.isStageTriviaOpen\)[\s\S]*?this\.closeStageTrivia\(\)/
+  );
+  assert.match(
+    mainJs,
+    /growFromStamp\(stampId\)[\s\S]*?autoDriftMode:\s*'off'/
+  );
+  assert.match(mainJs, /this\.recordCurrentCrystalStamp\(\);/);
+  assert.match(mainJs, /if\s*\(res\.isFirstTime\s*&&\s*!this\.isUndoToastVisible\)/);
+});
+
+test('#39 bug-audit修正の再発防止（CSS変数・一期一会名・タッチ縦スクロール・書き出し中ガード・0%進捗・図鑑null耐性・傾き境界）', async () => {
+  const { getStampById } = await import('../src/stamps.js');
+  const css = fs.readFileSync(path.join(ROOT_DIR, 'style.css'), 'utf8');
+  const mainJs = fs.readFileSync(path.join(ROOT_DIR, 'src/main.js'), 'utf8');
+
+  // 1. style.css に未定義の CSS カスタムプロパティ参照がないこと
+  const definedVars = new Set([...css.matchAll(/(--[a-zA-Z0-9_-]+)\s*:/g)].map((m) => m[1]));
+  const usedVars = new Set([...css.matchAll(/var\((--[a-zA-Z0-9_-]+)/g)].map((m) => m[1]));
+  const undefinedVars = [...usedVars].filter((v) => !definedVars.has(v));
+  assert.deepEqual(undefinedVars, []);
+
+  // 2. scheduleLoop の条件変化で activePresetId === 'random' を 'custom' へ上書きしないこと
+  assert.match(
+    mainJs,
+    /this\.activePresetId !== 'custom'\s*&&\s*this\.activePresetId !== 'random'/
+  );
+
+  // 3. スマホ通常画面のタッチ縦スクロールでドラッグ誤判定しないガードがあること
+  assert.match(mainJs, /touchScrollThresholdPx:\s*\d+/);
+  assert.match(
+    mainJs,
+    /e\.pointerType === 'touch' && !this\.isFocusMode[\s\S]*?touchScrollThresholdPx[\s\S]*?Math\.abs\(totalX\) < Math\.abs\(totalY\)/
+  );
+
+  // 4. scheduleLoop が isExporting と document.hidden をガードすること
+  assert.match(
+    mainJs,
+    /scheduleLoop\(\)\s*\{\s*if\s*\(this\.rafId !== null \|\| this\.isExporting \|\| document\.hidden \|\| !this\.needsAnimationLoop\(\)\)/
+  );
+
+  // 5. step 0 で getProgress() が正確に 0 を返し、1ステップ後は 0 より大きいこと
+  const sim = new SnowCrystalSimulation();
+  assert.equal(sim.getProgress(), 0);
+  sim.step(1);
+  assert.ok(sim.getProgress() > 0 && sim.getProgress() < 1);
+  sim.reset({ temperature: -14.5, humidity: 76, seed: 2025 });
+  assert.equal(sim.getProgress(), 0);
+
+  // 6. スタンプのヒント文言が実際の判定条件と矛盾しないこと
+  const plateStamp = getStampById('plate');
+  const dendriteStamp = getStampById('dendrite');
+  assert.match(plateStamp.hint, /−10〜−20℃/);
+  assert.match(dendriteStamp.hint, /羊歯状/);
+
+  // 7. CrystalGallery が null・空文字・boolean を 0 扱いせず既定値へフォールバックし、壊れた履歴を除外すること
+  const prevWindow = globalThis.window;
+  const mock = createStorageMock();
+  globalThis.window = { localStorage: mock.localStorage };
+  try {
+    const corruptPayload = [
+      {
+        id: 'corrupt-1',
+        name: 'テスト破損',
+        temperature: null,
+        humidity: '',
+        initialTemperature: false,
+        initialHumidity: '   ',
+        seed: null,
+        stepCount: '',
+        conditionHistory: [
+          { step: null, temperature: null, humidity: null },
+          { step: '', temperature: -10, humidity: 60 },
+          { step: 12, temperature: -14.5, humidity: 78 },
+        ],
+      },
+    ];
+    mock.localStorage.setItem(STORAGE_KEY, JSON.stringify(corruptPayload));
+    const gallery = new CrystalGallery();
+    const [loaded] = gallery.getAll();
+    assert.equal(loaded.id, 'corrupt-1');
+    assert.equal(loaded.temperature, -15);
+    assert.equal(loaded.humidity, 84);
+    assert.equal(loaded.initialTemperature, -15);
+    assert.equal(loaded.initialHumidity, 84);
+    assert.equal(loaded.seed, 15084);
+    assert.equal(loaded.stepCount, 0);
+    assert.deepEqual(loaded.conditionHistory, [{ step: 12, temperature: -14.5, humidity: 78 }]);
+  } finally {
+    globalThis.window = prevWindow;
+  }
+
+  // 8. 傾き連動タイムアウトが画面非表示で一時停止・復帰再開され、beta 差分が ±180° 折り返し正規化されること
+  assert.match(mainJs, /document\.hidden\)[\s\S]*?this\.clearTiltTimeout\(\);/);
+  assert.match(mainJs, /if\s*\(this\.isTiltEnabled && !this\.tiltReceived\)\s*\{\s*this\.scheduleTiltTimeout\(\);/);
+  assert.match(mainJs, /function normalizeAngleDeltaDeg\(delta\)/);
+  assert.match(mainJs, /normalizeAngleDeltaDeg\(beta - this\.tiltOrigin\.beta\)/);
+});

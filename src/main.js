@@ -10,11 +10,20 @@ import {
   describeHumidity,
   createRandomSeed,
   createRandomCondition,
-} from './presets.js?v=20261228-22';
-import { SnowCrystalSimulation } from './simulation.js?v=20261228-22';
-import { SnowCrystalRenderer, MAX_LIGHT_ELEVATION } from './renderer.js?v=20261228-22';
-import { CrystalGallery, STORAGE_KEY, isSafeThumbnailUrl } from './gallery.js?v=20261228-22';
-import { ConditionDiagram } from './diagram.js?v=20261228-22';
+} from './presets.js?v=20261228-23';
+import { SnowCrystalSimulation } from './simulation.js?v=20261228-23';
+import { SnowCrystalRenderer, MAX_LIGHT_ELEVATION } from './renderer.js?v=20261228-23';
+import { CrystalGallery, STORAGE_KEY, isSafeThumbnailUrl } from './gallery.js?v=20261228-23';
+import { ConditionDiagram } from './diagram.js?v=20261228-23';
+import {
+  STAMP_STORAGE_KEY,
+  STAMP_CATALOG,
+  STAMP_SVG_SHAPES,
+  getStampById,
+  classifyPresetByCondition,
+  classifyCrystalStamp,
+  StampBook,
+} from './stamps.js?v=20261228-23';
 
 const SPEED_STEPS = {
   slow: 4,
@@ -30,6 +39,7 @@ const TILT_UNAVAILABLE_MSG =
 
 const DRAG_SENSITIVITY = {
   thresholdPx: 4,
+  touchScrollThresholdPx: 10,
   crystal: 0.0085,
   lightAzimuth: 0.015,
   lightElevation: 0.0075,
@@ -75,10 +85,25 @@ function clamp(v, min, max) {
   return v < min ? min : v > max ? max : v;
 }
 
+function normalizeAngleDeltaDeg(delta) {
+  return ((((delta + 180) % 360) + 360) % 360) - 180;
+}
+
 function syncToggleButton(btn, active) {
   if (!btn) return;
   btn.classList.toggle('is-active', active);
   btn.setAttribute('aria-pressed', active ? 'true' : 'false');
+}
+
+function syncStampStatusPill(el, count) {
+  if (!el) return;
+  el.textContent = count > 0 ? `観測済み · ${count}回` : '未観測';
+  el.dataset.collected = count > 0 ? 'true' : 'false';
+}
+
+function formatStampMark(count) {
+  if (count > 1) return `×${count}`;
+  return count === 1 ? '済' : '未';
 }
 
 function isTiltSensorSupported() {
@@ -98,16 +123,167 @@ function syncToggleGroup(buttons, activeValue, dataKey) {
   }
 }
 
+const SVG_NS = 'http://www.w3.org/2000/svg';
+
+function createSvgEl(tag, attrs) {
+  const el = document.createElementNS(SVG_NS, tag);
+  for (const [k, v] of Object.entries(attrs)) {
+    el.setAttribute(k, String(v));
+  }
+  return el;
+}
+
+function hexPolygonPoints(cx, cy, r) {
+  const pts = [];
+  for (let i = 0; i < 6; i++) {
+    const rad = ((i * 60 - 90) * Math.PI) / 180;
+    pts.push(`${(cx + r * Math.cos(rad)).toFixed(2)},${(cy + r * Math.sin(rad)).toFixed(2)}`);
+  }
+  return pts.join(' ');
+}
+
+function appendStampBranches(svg, cx, cy, rad, cos, sin, shape) {
+  if (!Array.isArray(shape.branchAt)) return;
+  const bLen = shape.branchLen || 4;
+  for (const d of shape.branchAt) {
+    const bx = cx + d * cos;
+    const by = cy + d * sin;
+    for (const dir of [-1, 1]) {
+      const bRad = rad + (dir * Math.PI) / 3;
+      svg.appendChild(
+        createSvgEl('line', {
+          x1: bx.toFixed(2),
+          y1: by.toFixed(2),
+          x2: (bx + bLen * Math.cos(bRad)).toFixed(2),
+          y2: (by + bLen * Math.sin(bRad)).toFixed(2),
+          stroke: 'currentColor',
+          'stroke-width': 1.2,
+          'stroke-linecap': 'round',
+        })
+      );
+    }
+  }
+}
+
+function appendStampSpokes(svg, shape, cx, cy, strokeW) {
+  const spokeLen = shape.tipHex ? 12.2 : 14.2;
+  for (let i = 0; i < 6; i++) {
+    const rad = ((i * 60 - 90) * Math.PI) / 180;
+    const cos = Math.cos(rad);
+    const sin = Math.sin(rad);
+    svg.appendChild(
+      createSvgEl('line', {
+        x1: cx,
+        y1: cy,
+        x2: (cx + spokeLen * cos).toFixed(2),
+        y2: (cy + spokeLen * sin).toFixed(2),
+        stroke: 'currentColor',
+        'stroke-width': strokeW,
+        'stroke-linecap': 'round',
+      })
+    );
+
+    appendStampBranches(svg, cx, cy, rad, cos, sin, shape);
+
+    if (shape.tipHex) {
+      svg.appendChild(
+        createSvgEl('polygon', {
+          points: hexPolygonPoints(cx + 12.6 * cos, cy + 12.6 * sin, 2.5),
+          fill: 'currentColor',
+          'fill-opacity': 0.22,
+          stroke: 'currentColor',
+          'stroke-width': 1.1,
+        })
+      );
+    }
+
+    if (shape.tipDiamond) {
+      svg.appendChild(
+        createSvgEl('circle', {
+          cx: (cx + 11.4 * cos).toFixed(2),
+          cy: (cy + 11.4 * sin).toFixed(2),
+          r: 1.3,
+          fill: 'currentColor',
+        })
+      );
+    }
+  }
+}
+
+function createStampIconSvg(stampId) {
+  const shape = STAMP_SVG_SHAPES[stampId] || STAMP_SVG_SHAPES.dendrite;
+  const cx = 18;
+  const cy = 18;
+  const svg = createSvgEl('svg', {
+    viewBox: '0 0 36 36',
+    class: 'stamp-icon',
+    'aria-hidden': 'true',
+  });
+  const strokeW = shape.thin ? 1.25 : 1.55;
+
+  if (shape.orbit) {
+    svg.appendChild(
+      createSvgEl('circle', {
+        cx,
+        cy,
+        r: 14.4,
+        fill: 'none',
+        stroke: 'currentColor',
+        'stroke-width': 1.1,
+        'stroke-dasharray': '2.4 2.6',
+        opacity: 0.72,
+      })
+    );
+  }
+
+  for (const rKey of ['hexR', 'innerHexR', 'coreHexR']) {
+    const r = shape[rKey];
+    if (r > 0) {
+      svg.appendChild(
+        createSvgEl('polygon', {
+          points: hexPolygonPoints(cx, cy, r),
+          fill: rKey === 'coreHexR' ? 'currentColor' : 'none',
+          'fill-opacity': rKey === 'coreHexR' ? 0.2 : 0,
+          stroke: 'currentColor',
+          'stroke-width': rKey === 'innerHexR' ? 1.15 : 1.4,
+          'stroke-linejoin': 'round',
+        })
+      );
+    }
+  }
+
+  if (shape.spokes) {
+    appendStampSpokes(svg, shape, cx, cy, strokeW);
+  }
+
+  if (shape.dotR) {
+    svg.appendChild(
+      createSvgEl('circle', {
+        cx,
+        cy,
+        r: shape.dotR,
+        fill: 'currentColor',
+      })
+    );
+  }
+
+  return svg;
+}
+
 class SnowCrystalApp {
   constructor() {
     this.sim = new SnowCrystalSimulation(152);
     this.canvas = document.getElementById('crystal-canvas');
     this.renderer = new SnowCrystalRenderer(this.canvas, 520);
     this.gallery = new CrystalGallery();
+    this.stampBook = new StampBook();
 
     this.isPlaying = true;
     this.speedKey = 'normal';
     this.activePresetId = PRESETS[0].id;
+    this.selectedStampId = PRESETS[0].id;
+    this.isStageTriviaOpen = false;
+    this.lastRenderedStageTriviaKey = null;
     this.autoDriftMode = 'off';
     this.isAutoDriftFromRandom = false;
     this.activeThemeId = BACKDROP_THEMES[0].id;
@@ -117,6 +293,7 @@ class SnowCrystalApp {
     this.rafId = null;
     this.poseRenderRafId = null;
     this.toastTimer = null;
+    this.isUndoToastVisible = false;
     this.lastDeleted = null;
 
     this.isAutoSpinning = false;
@@ -151,6 +328,7 @@ class SnowCrystalApp {
     this.applyPreset(PRESETS[0], false);
     this.bindEvents();
     this.updateLightControlsUI();
+    this.renderStamps();
     this.renderGallery();
     this.resizeCanvas();
     this.updateDriftScrollCue();
@@ -164,6 +342,22 @@ class SnowCrystalApp {
       statusDot: document.getElementById('status-dot'),
       statusText: document.getElementById('status-text'),
       crystalNameBadge: document.getElementById('crystal-name-badge'),
+      stageTriviaCard: document.getElementById('stage-trivia-card'),
+      stageTriviaTitle: document.getElementById('stage-trivia-title'),
+      stageTriviaStatus: document.getElementById('stage-trivia-status'),
+      stageTriviaBody: document.getElementById('stage-trivia-body'),
+      stageTriviaCond: document.getElementById('stage-trivia-cond'),
+      stageTriviaCloseBtn: document.getElementById('btn-stage-trivia-close'),
+      openStampBookBtn: document.getElementById('btn-open-stamp-book'),
+      stampSection: document.getElementById('stamp-section'),
+      stampCount: document.getElementById('stamp-count'),
+      stampGrid: document.getElementById('stamp-grid'),
+      stampDetailName: document.getElementById('stamp-detail-name'),
+      stampDetailStatus: document.getElementById('stamp-detail-status'),
+      stampDetailCond: document.getElementById('stamp-detail-cond'),
+      stampDetailTrivia: document.getElementById('stamp-detail-trivia'),
+      stampDetailHint: document.getElementById('stamp-detail-hint'),
+      stampGrowBtn: document.getElementById('btn-stamp-grow'),
       growthMeter: document.getElementById('growth-meter'),
       growthMeterFill: document.getElementById('growth-meter-fill'),
       conditionReadout: document.getElementById('condition-readout'),
@@ -304,17 +498,30 @@ class SnowCrystalApp {
       });
     }
 
-    this.els.randomBtn.addEventListener('click', () => {
-      if (this.isExporting) return;
-      this.stopSlideshow(false);
-      const keepManualWander = this.autoDriftMode === 'wander' && !this.isAutoDriftFromRandom;
-      this.isAutoDriftFromRandom = !keepManualWander;
-      const cond = createRandomCondition();
-      if (!this.startSimulation({ ...cond, autoDriftMode: 'wander' }, 'random')) return;
-      this.showToast(
-        `一期一会の旅を開始しました（${cond.temperature.toFixed(1)}℃ / ${cond.humidity}% からランダム移動）`
-      );
-    });
+    this.els.randomBtn.addEventListener('click', () => this.startRandomCrystal());
+
+    if (this.els.crystalNameBadge) {
+      this.els.crystalNameBadge.addEventListener('click', () => this.toggleStageTrivia());
+    }
+    if (this.els.stageTriviaCloseBtn) {
+      this.els.stageTriviaCloseBtn.addEventListener('click', () => this.closeStageTrivia());
+    }
+    if (this.els.openStampBookBtn) {
+      this.els.openStampBookBtn.addEventListener('click', () => {
+        const stampId = this.getCurrentStampId();
+        this.closeStageTrivia();
+        if (this.isFocusMode) {
+          this.setFocusMode(false);
+        }
+        this.selectStamp(stampId);
+        this.els.stampSection?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+      });
+    }
+    if (this.els.stampGrowBtn) {
+      this.els.stampGrowBtn.addEventListener('click', () => {
+        this.growFromStamp(this.selectedStampId);
+      });
+    }
 
     this.els.tempSlider.addEventListener('input', (e) => {
       this.handleConditionInput({ temperature: parseFloat(e.target.value) });
@@ -354,6 +561,11 @@ class SnowCrystalApp {
         this.gallery.load();
         this.renderGallery();
       }
+      if (e.key === STAMP_STORAGE_KEY || e.key === null) {
+        this.stampBook.syncFromStorage();
+        this.renderStamps();
+        this.syncStageTrivia(true);
+      }
     });
 
     window.addEventListener('resize', () => {
@@ -369,11 +581,15 @@ class SnowCrystalApp {
       if (document.hidden) {
         this.cancelCanvasDrag();
         this.clearSlideshowTimers();
+        this.clearTiltTimeout();
         this.stopLoop();
         this.cancelPoseRender();
         this.lastSpinTime = null;
       } else {
         this.lastSpinTime = null;
+        if (this.isTiltEnabled && !this.tiltReceived) {
+          this.scheduleTiltTimeout();
+        }
         if (this.needsAnimationLoop()) {
           this.scheduleLoop();
         }
@@ -404,9 +620,13 @@ class SnowCrystalApp {
       } else if (e.key === 'f' || e.key === 'F') {
         if (e.repeat) return;
         this.setFocusMode(!this.isFocusMode);
-      } else if (e.key === 'Escape' && this.isFocusMode) {
+      } else if (e.key === 'Escape') {
         if (e.repeat) return;
-        this.setFocusMode(false);
+        if (this.isStageTriviaOpen) {
+          this.closeStageTrivia();
+        } else if (this.isFocusMode) {
+          this.setFocusMode(false);
+        }
       }
     });
   }
@@ -587,6 +807,18 @@ class SnowCrystalApp {
     return true;
   }
 
+  startRandomCrystal() {
+    if (this.isExporting) return;
+    this.stopSlideshow(false);
+    const keepManualWander = this.autoDriftMode === 'wander' && !this.isAutoDriftFromRandom;
+    this.isAutoDriftFromRandom = !keepManualWander;
+    const cond = createRandomCondition();
+    if (!this.startSimulation({ ...cond, autoDriftMode: 'wander' }, 'random')) return;
+    this.showToast(
+      `一期一会の旅を開始しました（${cond.temperature.toFixed(1)}℃ / ${cond.humidity}% からランダム移動）`
+    );
+  }
+
   applyPreset(preset, notify = true) {
     if (this.isExporting) return;
     this.stopSlideshow(false);
@@ -756,7 +988,14 @@ class SnowCrystalApp {
       drag.lastY = e.clientY;
 
       if (!drag.moved) {
-        if (Math.hypot(e.clientX - drag.startX, e.clientY - drag.startY) < DRAG_SENSITIVITY.thresholdPx) {
+        const totalX = e.clientX - drag.startX;
+        const totalY = e.clientY - drag.startY;
+        const dist = Math.hypot(totalX, totalY);
+        const isNormalTouch = e.pointerType === 'touch' && !this.isFocusMode;
+        const minDist = isNormalTouch
+          ? DRAG_SENSITIVITY.touchScrollThresholdPx
+          : DRAG_SENSITIVITY.thresholdPx;
+        if (dist < minDist || (isNormalTouch && Math.abs(totalX) < Math.abs(totalY))) {
           return;
         }
         drag.moved = true;
@@ -909,17 +1148,22 @@ class SnowCrystalApp {
     window.addEventListener('deviceorientation', this.boundHandleDeviceOrientation, {
       passive: true,
     });
+    this.scheduleTiltTimeout();
+
+    this.updateLightControlsUI();
+    this.showToast('傾き連動をオンにしました（ダブルタップで基準リセット）');
+  }
+
+  scheduleTiltTimeout() {
     this.clearTiltTimeout();
+    if (!this.isTiltEnabled || this.tiltReceived || document.hidden) return;
     this.tiltTimeoutId = window.setTimeout(() => {
       this.tiltTimeoutId = null;
-      if (this.isTiltEnabled && !this.tiltReceived) {
+      if (this.isTiltEnabled && !this.tiltReceived && !document.hidden) {
         this.disableTiltSensor(false);
         this.showToast(TILT_UNAVAILABLE_MSG);
       }
     }, TILT_FALLBACK_TIMEOUT_MS);
-
-    this.updateLightControlsUI();
-    this.showToast('傾き連動をオンにしました（ダブルタップで基準リセット）');
   }
 
   clearTiltTimeout() {
@@ -960,7 +1204,8 @@ class SnowCrystalApp {
     }
 
     const normGamma = clamp(gamma - this.tiltOrigin.gamma, -TILT_CONFIG.maxDeg, TILT_CONFIG.maxDeg) / TILT_CONFIG.maxDeg;
-    const normBeta = clamp(beta - this.tiltOrigin.beta, -TILT_CONFIG.maxDeg, TILT_CONFIG.maxDeg) / TILT_CONFIG.maxDeg;
+    const betaDelta = normalizeAngleDeltaDeg(beta - this.tiltOrigin.beta);
+    const normBeta = clamp(betaDelta, -TILT_CONFIG.maxDeg, TILT_CONFIG.maxDeg) / TILT_CONFIG.maxDeg;
     const targetAzimuth = normGamma * TILT_CONFIG.azimuthRange;
     const targetElevation = clamp(
       -normBeta * TILT_CONFIG.elevationRange,
@@ -1268,6 +1513,19 @@ class SnowCrystalApp {
 
     this.els.playToggleBtn.textContent = playLabel;
     this.els.focusPlayBtn.textContent = playLabel;
+    this.syncStageTrivia();
+  }
+
+  getCurrentStampId() {
+    return classifyCrystalStamp({
+      activePresetId: this.activePresetId,
+      autoDriftMode: this.sim.autoDriftMode,
+      isAutoDriftSuspended: this.sim.isAutoDriftSuspended,
+      isReplay: this.sim.replayQueue.length > 0,
+      wasModifiedMidGrowth: this.sim.wasModifiedMidGrowth,
+      temperature: this.sim.temperature,
+      humidity: this.sim.humidity,
+    });
   }
 
   getCurrentCrystalName() {
@@ -1285,14 +1543,179 @@ class SnowCrystalApp {
     const matched = PRESETS.find((p) => p.id === this.activePresetId);
     if (matched && !this.sim.wasModifiedMidGrowth) return matched.name;
     if (this.sim.wasModifiedMidGrowth) return '変化結晶';
-    const t = this.sim.temperature;
-    const h = this.sim.humidity;
-    if (t >= -4.5) return '六角板';
-    if (t >= -10) return '細星結晶';
-    if (t <= -20) return '複層星板';
-    if (h >= 75) return '樹枝状結晶';
-    if (h >= 50) return '扇状星板';
-    return '雪の結晶';
+    return getStampById(classifyPresetByCondition(this.sim.temperature, this.sim.humidity)).name;
+  }
+
+  toggleStageTrivia(forceOpen = null) {
+    if (!this.els.stageTriviaCard || !this.els.crystalNameBadge) return;
+    const nextOpen = forceOpen === null ? !this.isStageTriviaOpen : Boolean(forceOpen);
+    this.isStageTriviaOpen = nextOpen;
+    this.els.stageTriviaCard.hidden = !nextOpen;
+    this.els.crystalNameBadge.setAttribute('aria-expanded', nextOpen ? 'true' : 'false');
+    if (nextOpen) {
+      this.syncStageTrivia(true);
+    } else {
+      this.lastRenderedStageTriviaKey = null;
+    }
+  }
+
+  closeStageTrivia() {
+    if (!this.isStageTriviaOpen) return;
+    this.toggleStageTrivia(false);
+  }
+
+  syncStageTrivia(force = false) {
+    if (!this.isStageTriviaOpen || !this.els.stageTriviaCard) return;
+    const stampId = this.getCurrentStampId();
+    const record = this.stampBook.getRecord(stampId);
+    const count = record ? record.count : 0;
+    const renderKey = `${stampId}:${count}`;
+    if (!force && renderKey === this.lastRenderedStageTriviaKey) return;
+
+    this.lastRenderedStageTriviaKey = renderKey;
+    const stamp = getStampById(stampId);
+    this.els.stageTriviaTitle.textContent = stamp.name;
+    syncStampStatusPill(this.els.stageTriviaStatus, count);
+    this.els.stageTriviaBody.textContent = stamp.trivia;
+    this.els.stageTriviaCond.textContent = stamp.conditionText;
+  }
+
+  selectStamp(stampId) {
+    this.selectedStampId = getStampById(stampId).id;
+    this.renderStamps();
+  }
+
+  renderStamps() {
+    if (!this.els.stampGrid || !this.els.stampCount) return;
+    const collectedCount = this.stampBook.getCollectedCount();
+    const totalCount = this.stampBook.getTotalCount();
+    const isComplete = this.stampBook.isComplete();
+
+    this.els.stampCount.textContent = isComplete
+      ? `${collectedCount} / ${totalCount} 達成`
+      : `${collectedCount} / ${totalCount}`;
+    this.els.stampCount.dataset.complete = isComplete ? 'true' : 'false';
+
+    this.els.stampGrid.innerHTML = '';
+    for (const stamp of STAMP_CATALOG) {
+      const record = this.stampBook.getRecord(stamp.id);
+      const count = record ? record.count : 0;
+      const isCollected = count > 0;
+      const isSelected = stamp.id === this.selectedStampId;
+
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = 'stamp-card';
+      if (isCollected) btn.classList.add('is-collected');
+      if (isSelected) btn.classList.add('is-selected');
+      btn.dataset.stampId = stamp.id;
+      btn.setAttribute('aria-pressed', isSelected ? 'true' : 'false');
+      btn.setAttribute(
+        'aria-label',
+        `${stamp.name}（${isCollected ? `観測済み ${count}回` : '未観測'}）`
+      );
+
+      const iconWrap = document.createElement('span');
+      iconWrap.className = 'stamp-icon-wrap';
+      iconWrap.appendChild(createStampIconSvg(stamp.id));
+
+      const textWrap = document.createElement('span');
+      textWrap.className = 'stamp-card-text';
+
+      const nameEl = document.createElement('span');
+      nameEl.className = 'stamp-card-name';
+      nameEl.textContent = stamp.name;
+
+      const subEl = document.createElement('span');
+      subEl.className = 'stamp-card-sub';
+      subEl.textContent = stamp.shortSub;
+
+      textWrap.appendChild(nameEl);
+      textWrap.appendChild(subEl);
+
+      const badge = document.createElement('span');
+      badge.className = 'stamp-card-mark';
+      badge.textContent = formatStampMark(count);
+
+      btn.appendChild(iconWrap);
+      btn.appendChild(textWrap);
+      btn.appendChild(badge);
+      btn.addEventListener('click', () => this.selectStamp(stamp.id));
+      this.els.stampGrid.appendChild(btn);
+    }
+
+    this.renderStampDetail(this.selectedStampId);
+  }
+
+  renderStampDetail(stampId) {
+    if (!this.els.stampDetailName) return;
+    const stamp = getStampById(stampId);
+    const record = this.stampBook.getRecord(stamp.id);
+    const count = record ? record.count : 0;
+    const isCollected = count > 0;
+
+    this.els.stampDetailName.textContent = stamp.name;
+    syncStampStatusPill(this.els.stampDetailStatus, count);
+    this.els.stampDetailCond.textContent = stamp.conditionText;
+    this.els.stampDetailTrivia.textContent = stamp.trivia;
+    this.els.stampDetailHint.textContent = isCollected
+      ? `条件：${stamp.hint}`
+      : `ヒント：${stamp.hint}`;
+    if (this.els.stampGrowBtn) {
+      this.els.stampGrowBtn.textContent = isCollected ? 'もう一度育てる' : 'この条件で育てる';
+    }
+  }
+
+  growFromStamp(stampId) {
+    if (this.isExporting) return;
+    const stamp = getStampById(stampId);
+    this.stopSlideshow(false);
+    this.closeStageTrivia();
+
+    if (stamp.category === 'preset') {
+      const preset = PRESETS.find((p) => p.id === stamp.id);
+      if (preset) {
+        this.autoDriftMode = 'off';
+        this.isAutoDriftFromRandom = false;
+        const started = this.startSimulation(
+          {
+            temperature: preset.temperature,
+            humidity: preset.humidity,
+            seed: createRandomSeed(),
+            autoDriftMode: 'off',
+          },
+          preset.id
+        );
+        if (started) {
+          this.showToast(`「${preset.name}」の条件で成長を開始しました`);
+        }
+      }
+    } else if (stamp.category === 'course') {
+      this.selectAutoDriftMode(stamp.id);
+    } else {
+      this.startRandomCrystal();
+    }
+
+    window.scrollTo({ top: 0, behavior: 'smooth' });
+  }
+
+  recordCurrentCrystalStamp() {
+    const stampId = this.getCurrentStampId();
+    const res = this.stampBook.record(stampId);
+    if (!res.ok) return;
+
+    this.renderStamps();
+    this.syncStageTrivia(true);
+
+    if (res.isFirstTime && !this.isUndoToastVisible) {
+      if (res.totalCollected >= res.totalCount) {
+        this.showToast(`全${res.totalCount}種の観測スタンプを達成しました！`);
+      } else {
+        this.showToast(
+          `観測スタンプ獲得：「${res.stamp.name}」（${res.totalCollected}/${res.totalCount}）`
+        );
+      }
+    }
   }
 
   saveToGallery() {
@@ -1489,6 +1912,7 @@ class SnowCrystalApp {
     if (this.toastTimer) {
       window.clearTimeout(this.toastTimer);
     }
+    this.isUndoToastVisible = Boolean(showUndo);
     this.els.toastText.textContent = message;
     this.els.toastUndoBtn.hidden = !showUndo;
     this.els.toast.classList.add('is-visible');
@@ -1496,6 +1920,7 @@ class SnowCrystalApp {
     this.toastTimer = window.setTimeout(() => {
       this.els.toast.classList.remove('is-visible');
       this.els.toastUndoBtn.hidden = true;
+      this.isUndoToastVisible = false;
     }, showUndo ? 5500 : 3000);
   }
 
@@ -1507,9 +1932,12 @@ class SnowCrystalApp {
   }
 
   scheduleLoop() {
-    if (this.rafId !== null || !this.needsAnimationLoop()) return;
+    if (this.rafId !== null || this.isExporting || document.hidden || !this.needsAnimationLoop()) {
+      return;
+    }
     this.rafId = window.requestAnimationFrame((now) => {
       this.rafId = null;
+      if (this.isExporting || document.hidden) return;
       const shouldGrow = this.isPlaying && !this.sim.isComplete;
       const shouldSpin = this.isAutoSpinning;
       if (!shouldGrow && !shouldSpin) return;
@@ -1526,6 +1954,7 @@ class SnowCrystalApp {
         ) {
           if (
             this.activePresetId !== 'custom' &&
+            this.activePresetId !== 'random' &&
             this.resolveMatchingPresetId(this.sim.temperature, this.sim.humidity) === 'custom'
           ) {
             this.activePresetId = 'custom';
@@ -1536,6 +1965,7 @@ class SnowCrystalApp {
         }
         if (this.sim.isComplete) {
           this.updateAutoDriftUI();
+          this.recordCurrentCrystalStamp();
           this.scheduleSlideshowAdvance(SLIDESHOW_CONFIG.dwellMs);
         }
       }

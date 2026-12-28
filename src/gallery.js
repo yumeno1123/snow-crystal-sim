@@ -1,4 +1,4 @@
-import { BACKDROP_THEMES } from './presets.js?v=20261228-22';
+import { BACKDROP_THEMES } from './presets.js?v=20261228-23';
 
 export const STORAGE_KEY = 'snow_crystal_atelier_gallery_v1';
 const SAFE_THUMBNAIL_RE = /^data:image\/(jpeg|png|webp);base64,[A-Za-z0-9+/=]+$/;
@@ -19,8 +19,21 @@ export function isSafeThumbnailUrl(value) {
   return typeof value === 'string' && SAFE_THUMBNAIL_RE.test(value);
 }
 
-function clampFinite(val, min, max, fallback) {
+function toFiniteNumber(val) {
+  if (
+    val === null ||
+    val === undefined ||
+    typeof val === 'boolean' ||
+    (typeof val === 'string' && val.trim() === '')
+  ) {
+    return Number.NaN;
+  }
   const num = Number(val);
+  return Number.isFinite(num) ? num : Number.NaN;
+}
+
+function clampFinite(val, min, max, fallback) {
+  const num = toFiniteNumber(val);
   if (!Number.isFinite(num)) return fallback;
   return num < min ? min : num > max ? max : num;
 }
@@ -42,9 +55,9 @@ function sanitizeHistory(rawHistory) {
   const cleaned = [];
   for (const h of rawHistory) {
     if (!h || typeof h !== 'object') continue;
-    const step = Number(h.step);
-    const temperature = Number(h.temperature);
-    const humidity = Number(h.humidity);
+    const step = toFiniteNumber(h.step);
+    const temperature = toFiniteNumber(h.temperature);
+    const humidity = toFiniteNumber(h.humidity);
     if (!Number.isFinite(step) || step < 0) continue;
     if (!Number.isFinite(temperature) || !Number.isFinite(humidity)) continue;
     cleaned.push({
@@ -73,9 +86,11 @@ function sanitizeItem(raw) {
   const initialHumidity = Math.round(
     clampFinite(raw.initialHumidity, HUMIDITY_MIN, HUMIDITY_MAX, humidity)
   );
-  const seed = Number.isFinite(Number(raw.seed)) ? Math.floor(Number(raw.seed)) : DEFAULT_SEED;
-  const stepCount = Number.isFinite(Number(raw.stepCount))
-    ? Math.max(0, Math.floor(Number(raw.stepCount)))
+  const parsedSeed = toFiniteNumber(raw.seed);
+  const seed = Number.isFinite(parsedSeed) ? Math.floor(parsedSeed) : DEFAULT_SEED;
+  const parsedStepCount = toFiniteNumber(raw.stepCount);
+  const stepCount = Number.isFinite(parsedStepCount)
+    ? Math.max(0, Math.floor(parsedStepCount))
     : 0;
   const name =
     typeof raw.name === 'string' && raw.name.trim()
