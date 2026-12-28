@@ -223,6 +223,7 @@ input {
   display: flex;
   align-items: center;
   justify-content: space-between;
+  flex-wrap: nowrap;
   gap: 8px 12px;
   font-size: 0.86rem;
 }
@@ -232,12 +233,14 @@ input {
   align-items: center;
   gap: 8px;
   min-width: 0;
+  flex: 0 1 auto;
 }
 
 .crystal-name-badge {
   display: inline-flex;
   align-items: center;
   gap: 4px;
+  min-width: 0;
   min-height: 32px;
   padding: 4px 11px;
   border-radius: 999px;
@@ -397,6 +400,8 @@ input {
   gap: 8px;
   color: var(--text-primary);
   font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+  flex-shrink: 0;
 }
 
 .status-dot {
@@ -404,6 +409,7 @@ input {
   height: 8px;
   border-radius: 50%;
   background: var(--status-growing);
+  flex-shrink: 0;
 }
 
 .status-dot[data-state='complete'] {
@@ -417,6 +423,8 @@ input {
 .condition-readout {
   color: var(--text-secondary);
   font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+  flex-shrink: 0;
 }
 
 .canvas-frame {
@@ -561,6 +569,31 @@ body.focus-mode .canvas-expand-btn {
   background: var(--accent-soft);
   color: var(--accent);
   font-weight: 600;
+}
+
+.toggle-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  border: 1.5px solid currentColor;
+  opacity: 0.55;
+  flex-shrink: 0;
+  transition: background-color 0.16s ease, border-color 0.16s ease, box-shadow 0.16s ease, opacity 0.16s ease;
+}
+
+.light-chip-slideshow.is-active,
+.btn-slideshow-toggle.is-active {
+  border-color: rgba(142, 224, 181, 0.62);
+  background: rgba(142, 224, 181, 0.16);
+  color: var(--status-complete);
+}
+
+.light-chip-slideshow.is-active .toggle-dot,
+.btn-slideshow-toggle.is-active .toggle-dot {
+  background: var(--status-complete);
+  border-color: var(--status-complete);
+  box-shadow: 0 0 8px rgba(142, 224, 181, 0.72);
+  opacity: 1;
 }
 
 .light-chip-reset {
@@ -948,6 +981,24 @@ body.focus-mode .canvas-expand-btn {
 .btn-inline:active {
   background: var(--accent-soft);
   border-color: var(--border-strong);
+}
+
+.btn-inline-action {
+  border-radius: 10px;
+  border-color: rgba(143, 211, 244, 0.42);
+  background: rgba(143, 211, 244, 0.13);
+  color: #d6f0ff;
+  font-weight: 600;
+  transition: background-color 0.16s ease, border-color 0.16s ease, transform 0.12s ease;
+}
+
+.btn-inline-action:hover {
+  background: rgba(143, 211, 244, 0.22);
+  border-color: rgba(143, 211, 244, 0.68);
+}
+
+.btn-inline-action:active {
+  transform: translateY(1px);
 }
 
 /* 2次元環境マップ（中谷ダイヤグラム） */
@@ -1956,9 +2007,23 @@ body.focus-mode .toast {
   }
 
   .stage-meta {
-    flex-wrap: wrap;
-    font-size: 0.82rem;
-    gap: 4px 8px;
+    flex-wrap: nowrap;
+    font-size: 0.8rem;
+    gap: 6px;
+  }
+
+  .stage-status-group,
+  .status-pill {
+    gap: 6px;
+  }
+
+  .crystal-name-badge {
+    padding: 4px 8px;
+    font-size: 0.74rem;
+  }
+
+  .condition-readout {
+    font-size: 0.76rem;
   }
 
   body:not(.focus-mode) .growth-meter {

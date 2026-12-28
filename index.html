@@ -4,7 +4,7 @@
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <title>Snow Crystal Atelier｜雪の結晶シミュレーター</title>
-    <link rel="stylesheet" href="./style.css?v=20261228-31" />
+    <link rel="stylesheet" href="./style.css?v=20261228-34" />
   </head>
   <body>
     <div class="app-shell">
@@ -183,9 +183,9 @@
                   <button
                     id="btn-slideshow"
                     type="button"
-                    class="light-chip"
+                    class="light-chip light-chip-slideshow"
                     aria-pressed="false"
-                    title="雪の結晶を次々と自動で育てて鑑賞します"
+                    title="雪の結晶を次々と自動で育て続ける連続モードを切り替えます"
                   >
                     <svg
                       class="chip-icon"
@@ -200,7 +200,8 @@
                       <path d="M3 5.5A5.5 5.5 0 0 1 12.6 4M13 10.5A5.5 5.5 0 0 1 3.4 12" />
                       <path d="M10.5 4h2.5V1.5M5.5 12H3v2.5" />
                     </svg>
-                    <span>おまかせ再生</span>
+                    <span>連続おまかせ</span>
+                    <span class="toggle-dot" aria-hidden="true"></span>
                   </button>
                   <button
                     id="btn-reset-pose"
@@ -330,8 +331,8 @@
               <button
                 id="btn-random"
                 type="button"
-                class="btn-inline"
-                title="開始位置も成長中の変化もすべてランダムにおまかせで育てます"
+                class="btn-inline btn-inline-action"
+                title="開始位置も成長中の変化もランダムに1粒だけ育てます"
               >
                 <svg
                   class="chip-icon"
@@ -345,7 +346,7 @@
                 >
                   <path d="M8 2.2 9.4 6.2 13.5 7.5 9.4 8.8 8 12.8 6.6 8.8 2.5 7.5 6.6 6.2 8 2.2Z" />
                 </svg>
-                <span>一期一会（おまかせ）</span>
+                <span>一期一会（1粒）</span>
               </button>
             </div>
 
@@ -613,11 +614,12 @@
       <button
         id="focus-btn-slideshow"
         type="button"
-        class="btn btn-chip-toggle"
+        class="btn btn-chip-toggle btn-slideshow-toggle"
         aria-pressed="false"
-        title="おまかせ再生を切り替え"
+        title="連続おまかせ再生を切り替え"
       >
-        <span>おまかせ</span>
+        <span>連続再生</span>
+        <span class="toggle-dot" aria-hidden="true"></span>
       </button>
       <div class="save-menu-wrap">
         <button
@@ -676,6 +678,6 @@
       <button id="toast-undo" type="button" class="toast-undo" hidden>元に戻す</button>
     </div>
 
-    <script type="module" src="./src/main.js?v=20261228-31"></script>
+    <script type="module" src="./src/main.js?v=20261228-34"></script>
   </body>
 </html>

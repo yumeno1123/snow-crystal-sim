@@ -1333,9 +1333,13 @@ test('#34 第4回監査の修正8件（斜光ゴースト影防止・図鑑復�
   assert.match(mainJs, /if \(!enabled\) \{\s*this\.updateDriftScrollCue\(\);\s*\}/s);
   assert.match(mainJs, /const nextPresetId =[\s\S]*?'custom'/);
 
-  // #6: 鑑賞モード含むスマホ狭幅で .stage-meta が折り返されること
+  // #6: 鑑賞モード含むスマホ狭幅でも .stage-meta が常に1行に収まり、折り返しによるUIズレが起きないこと
   const css = fs.readFileSync(path.join(ROOT_DIR, 'style.css'), 'utf8');
-  assert.match(css, /@media\s*\(max-width:\s*860px\)\s*\{[\s\S]*?\n\s*\.stage-meta\s*\{[^}]*flex-wrap:\s*wrap;/);
+  assert.match(css, /\.stage-meta\s*\{[^}]*flex-wrap:\s*nowrap;/);
+  assert.match(css, /\.status-pill\s*\{[^}]*white-space:\s*nowrap;[^}]*flex-shrink:\s*0;/s);
+  assert.match(css, /\.condition-readout\s*\{[^}]*white-space:\s*nowrap;[^}]*flex-shrink:\s*0;/s);
+  assert.match(css, /\.crystal-name-badge\s*\{[^}]*min-width:\s*0;/s);
+  assert.match(css, /@media\s*\(max-width:\s*860px\)\s*\{[\s\S]*?\n\s*\.stage-meta\s*\{[^}]*flex-wrap:\s*nowrap;/);
 
   // #8: README.md が全5背景テーマ・雲の旅・ダブルタップ再生成を正しく記載していること
   const readme = fs.readFileSync(path.join(ROOT_DIR, 'README.md'), 'utf8');
@@ -1351,8 +1355,8 @@ test('#35 「一期一会（おまかせ）」と「成長中の自動変化（�
   const mainJs = fs.readFileSync(path.join(ROOT_DIR, 'src/main.js'), 'utf8');
   const css = fs.readFileSync(path.join(ROOT_DIR, 'style.css'), 'utf8');
 
-  // 1. 「一期一会（おまかせ）」は1タップのアクションボタン（固定点灯なし）で、開始点＋wanderを同時開始すること
-  assert.match(html, /id="btn-random"[\s\S]*?一期一会（おまかせ）/);
+  // 1. 「一期一会（1粒）」は1タップのアクションボタン（固定点灯なし・単発ボタン装飾）で、開始点＋wanderを同時開始すること
+  assert.match(html, /id="btn-random"[\s\S]*?btn-inline-action[\s\S]*?一期一会（1粒）/);
   assert.match(mainJs, /startSimulation\(\{\s*\.\.\.cond,\s*autoDriftMode:\s*'wander'\s*\},\s*'random'\)/);
   assert.doesNotMatch(mainJs, /randomBtn\.classList\.toggle\('is-active'/);
   assert.doesNotMatch(css, /\.btn-inline\.is-active/);
@@ -1509,7 +1513,7 @@ test('#37 自動鑑賞（エンドレス雪結晶スライドショー）の巡�
   const css = fs.readFileSync(path.join(ROOT_DIR, 'style.css'), 'utf8');
   const mainJs = fs.readFileSync(path.join(ROOT_DIR, 'src/main.js'), 'utf8');
 
-  assert.match(html, /class="light-bar-actions"[\s\S]*?id="btn-slideshow"[\s\S]*?おまかせ再生/);
+  assert.match(html, /class="light-bar-actions"[\s\S]*?id="btn-slideshow"[\s\S]*?連続おまかせ[\s\S]*?toggle-dot/);
   assert.match(css, /#crystal-canvas\.is-fading\s*\{[^}]*opacity:\s*0;/s);
   assert.match(
     css,
@@ -1522,8 +1526,9 @@ test('#37 自動鑑賞（エンドレス雪結晶スライドショー）の巡�
   );
 
   // 3. 状態連携・例外処理（鑑賞時間10秒/再開5秒・完成余韻中の停止・なぞり一時停止・タブ非表示・PNG保存後再開・背景なじみ）
-  assert.match(mainJs, /dwellMs:\s*10000,\s*\n\s*resumeDwellMs:\s*5000,/);
-  assert.match(mainJs, /成長完了 · まもなく次へ/);
+  assert.match(mainJs, /dwellMs:\s*10000,\s*\n\s*resumeDwellMs:\s*5000,\s*\n\s*nextHintLeadMs:\s*3000,/);
+  assert.match(mainJs, /this\.isSlideshowNextSoon \? 'まもなく次へ' : `完成 · \$\{pct\}%`/);
+  assert.match(mainJs, /slideshowNextHintTimer/);
   assert.match(
     mainJs,
     /if\s*\(this\.sim\.isComplete\)\s*\{\s*if\s*\(this\.isSlideshowActive\)\s*\{\s*this\.stopSlideshow\(false\);/s
@@ -2017,8 +2022,11 @@ test('#42 ボタン全面整理（R1〜R6：ラベル統一・操作3ボタン�
   const css = fs.readFileSync(path.join(ROOT_DIR, 'style.css'), 'utf8');
   const mainJs = fs.readFileSync(path.join(ROOT_DIR, 'src/main.js'), 'utf8');
 
-  // R1: 紛らわしいラベル統一（おまかせ再生・全画面・成長コース）
-  assert.match(html, /id="btn-slideshow"[\s\S]*?おまかせ再生/);
+  // R1: 紛らわしいラベル統一（連続おまかせ・一期一会（1粒）・全画面・成長コース）
+  assert.match(html, /id="btn-slideshow"[\s\S]*?light-chip-slideshow[\s\S]*?連続おまかせ/);
+  assert.match(html, /id="focus-btn-slideshow"[\s\S]*?btn-slideshow-toggle[\s\S]*?連続再生[\s\S]*?toggle-dot/);
+  assert.match(css, /\.btn-inline-action\s*\{[^}]*border-radius:\s*10px;/s);
+  assert.match(css, /\.light-chip-slideshow\.is-active[\s\S]*?var\(--status-complete\)/);
   assert.match(html, /id="btn-focus-mode"[^>]*class="canvas-expand-btn"[\s\S]*?全画面/);
   assert.match(html, /成長コース（雲の旅）/);
 
@@ -2128,7 +2136,7 @@ test('#43 第2回隠れバグ監査修正（[hidden]適用・全画面保存メ�
   assert.equal(readme.includes('鑑賞モード'), false);
   assert.equal(readme.includes('自動鑑賞'), false);
   assert.match(readme, /全画面モード/);
-  assert.match(readme, /おまかせ再生/);
+  assert.match(readme, /連続おまかせ/);
   assert.match(readme, /成長コース（雲の旅）/);
 
   // #8: 完了後のランダム移動が初期位置ではなく現在位置（this.sim.temperature / humidity）から始まること

@@ -10,17 +10,17 @@ import {
   describeHumidity,
   createRandomSeed,
   createRandomCondition,
-} from './presets.js?v=20261228-31';
-import { SnowCrystalSimulation } from './simulation.js?v=20261228-31';
-import { SnowCrystalRenderer, MAX_LIGHT_ELEVATION } from './renderer.js?v=20261228-31';
+} from './presets.js?v=20261228-34';
+import { SnowCrystalSimulation } from './simulation.js?v=20261228-34';
+import { SnowCrystalRenderer, MAX_LIGHT_ELEVATION } from './renderer.js?v=20261228-34';
 import {
   SnowCrystalRenderer3D,
   DEFAULT_3D_POSE,
   quatFromEuler,
   isWebGLSupported,
-} from './renderer3d.js?v=20261228-31';
-import { CrystalGallery, STORAGE_KEY, isSafeThumbnailUrl } from './gallery.js?v=20261228-31';
-import { ConditionDiagram } from './diagram.js?v=20261228-31';
+} from './renderer3d.js?v=20261228-34';
+import { CrystalGallery, STORAGE_KEY, isSafeThumbnailUrl } from './gallery.js?v=20261228-34';
+import { ConditionDiagram } from './diagram.js?v=20261228-34';
 import {
   STAMP_STORAGE_KEY,
   STAMP_CATALOG,
@@ -29,7 +29,7 @@ import {
   classifyPresetByCondition,
   classifyCrystalStamp,
   StampBook,
-} from './stamps.js?v=20261228-31';
+} from './stamps.js?v=20261228-34';
 
 const DEFAULT_3D_QUAT = quatFromEuler(
   DEFAULT_3D_POSE.rotX,
@@ -109,6 +109,7 @@ const TILT_CONFIG = {
 const SLIDESHOW_CONFIG = {
   dwellMs: 10000,
   resumeDwellMs: 5000,
+  nextHintLeadMs: 3000,
   fadeMs: 350,
 };
 
@@ -383,6 +384,8 @@ class SnowCrystalApp {
     this.tilt3DTarget = this.createDefaultTilt3DTarget();
 
     this.isSlideshowActive = false;
+    this.isSlideshowNextSoon = false;
+    this.slideshowNextHintTimer = null;
     this.slideshowDwellTimer = null;
     this.slideshowFadeTimer = null;
     this.slideshowStepIndex = 0;
@@ -937,6 +940,7 @@ class SnowCrystalApp {
 
   startSimulation(conditions, presetId = null) {
     if (this.isExporting) return false;
+    this.isSlideshowNextSoon = false;
     this.pendingConditions = null;
     if (typeof conditions?.autoDriftMode === 'string') {
       this.autoDriftMode = getAutoDriftMode(conditions.autoDriftMode).id;
@@ -1078,7 +1082,7 @@ class SnowCrystalApp {
     if (this.sim.isComplete) {
       if (this.isSlideshowActive) {
         this.stopSlideshow(false);
-        this.showToast('ここで止めました（おまかせ再生オフ）');
+        this.showToast('ここで止めました（連続おまかせオフ）');
         return;
       }
       this.resetCrystal(true);
@@ -1091,7 +1095,7 @@ class SnowCrystalApp {
         this.stopLoop();
       }
       this.updateStatusUI();
-      this.showToast('一時停止しました（おまかせ再生オフ）');
+      this.showToast('一時停止しました（連続おまかせオフ）');
       return;
     }
     this.isPlaying = !this.isPlaying;
@@ -1482,7 +1486,12 @@ class SnowCrystalApp {
     this.requestPoseRender();
   }
 
-  clearSlideshowTimers() {
+  clearSlideshowTimers(keepNextSoon = false) {
+    const wasNextSoon = this.isSlideshowNextSoon;
+    if (this.slideshowNextHintTimer !== null) {
+      window.clearTimeout(this.slideshowNextHintTimer);
+      this.slideshowNextHintTimer = null;
+    }
     if (this.slideshowDwellTimer !== null) {
       window.clearTimeout(this.slideshowDwellTimer);
       this.slideshowDwellTimer = null;
@@ -1491,8 +1500,14 @@ class SnowCrystalApp {
       window.clearTimeout(this.slideshowFadeTimer);
       this.slideshowFadeTimer = null;
     }
+    if (!keepNextSoon) {
+      this.isSlideshowNextSoon = false;
+    }
     if (this.canvas) {
       this.canvas.classList.remove('is-fading');
+    }
+    if (wasNextSoon && !keepNextSoon && this.isSlideshowActive && this.sim?.isComplete) {
+      this.updateStatusUI();
     }
   }
 
@@ -1510,6 +1525,18 @@ class SnowCrystalApp {
       return;
     }
     this.clearSlideshowTimers();
+    const hintDelayMs = Math.max(0, delayMs - SLIDESHOW_CONFIG.nextHintLeadMs);
+    if (hintDelayMs === 0) {
+      this.isSlideshowNextSoon = true;
+      this.updateStatusUI();
+    } else {
+      this.slideshowNextHintTimer = window.setTimeout(() => {
+        this.slideshowNextHintTimer = null;
+        if (!this.canAdvanceSlideshow() || !this.sim.isComplete) return;
+        this.isSlideshowNextSoon = true;
+        this.updateStatusUI();
+      }, hintDelayMs);
+    }
     this.slideshowDwellTimer = window.setTimeout(() => {
       this.slideshowDwellTimer = null;
       this.triggerNextSlideshowCrystal();
@@ -1520,7 +1547,11 @@ class SnowCrystalApp {
     if (!this.canAdvanceSlideshow()) {
       return;
     }
-    this.clearSlideshowTimers();
+    this.clearSlideshowTimers(true);
+    if (!this.isSlideshowNextSoon) {
+      this.isSlideshowNextSoon = true;
+      this.updateStatusUI();
+    }
     if (prefersReducedMotion() || !this.canvas) {
       this.startNextSlideshowCrystal();
       return;
@@ -1529,7 +1560,9 @@ class SnowCrystalApp {
     this.slideshowFadeTimer = window.setTimeout(() => {
       this.slideshowFadeTimer = null;
       if (!this.canAdvanceSlideshow()) {
+        this.isSlideshowNextSoon = false;
         if (this.canvas) this.canvas.classList.remove('is-fading');
+        this.updateStatusUI();
         return;
       }
       this.startNextSlideshowCrystal();
@@ -1556,7 +1589,7 @@ class SnowCrystalApp {
     this.updateLightControlsUI();
     this.updateStatusUI();
     if (notify) {
-      this.showToast('おまかせ再生を止めました');
+      this.showToast('連続おまかせを止めました');
     }
     return true;
   }
@@ -1570,7 +1603,7 @@ class SnowCrystalApp {
 
     this.isSlideshowActive = true;
     this.updateLightControlsUI();
-    this.showToast('おまかせ再生をオンにしました（エンドレスで結晶を巡ります）');
+    this.showToast('連続おまかせをオンにしました（エンドレスで結晶を巡ります）');
 
     if (this.sim.isComplete) {
       this.updateStatusUI();
@@ -1872,7 +1905,11 @@ class SnowCrystalApp {
 
     if (this.sim.isComplete) {
       dotState = 'complete';
-      statusSummary = this.isSlideshowActive ? '成長完了 · まもなく次へ' : `成長完了 · ${pct}%`;
+      if (this.isSlideshowActive) {
+        statusSummary = this.isSlideshowNextSoon ? 'まもなく次へ' : `完成 · ${pct}%`;
+      } else {
+        statusSummary = `成長完了 · ${pct}%`;
+      }
       playLabel = this.isSlideshowActive ? '一時停止' : 'もう一度育てる';
       playIconKey = this.isSlideshowActive ? 'pause' : 'replay';
     } else if (!this.isPlaying) {
