@@ -8,11 +8,11 @@ import {
   describeHumidity,
   createRandomSeed,
   createRandomCondition,
-} from './presets.js?v=20261228-16';
-import { SnowCrystalSimulation } from './simulation.js?v=20261228-16';
-import { SnowCrystalRenderer } from './renderer.js?v=20261228-16';
-import { CrystalGallery, STORAGE_KEY, isSafeThumbnailUrl } from './gallery.js?v=20261228-16';
-import { ConditionDiagram } from './diagram.js?v=20261228-16';
+} from './presets.js?v=20261228-18';
+import { SnowCrystalSimulation } from './simulation.js?v=20261228-18';
+import { SnowCrystalRenderer } from './renderer.js?v=20261228-18';
+import { CrystalGallery, STORAGE_KEY, isSafeThumbnailUrl } from './gallery.js?v=20261228-18';
+import { ConditionDiagram } from './diagram.js?v=20261228-18';
 
 const SPEED_STEPS = {
   slow: 4,

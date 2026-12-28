@@ -1117,7 +1117,7 @@ test('#32 成長に伴う古い内側の線の溶解と透明ガラス描画・�
 
     const renderer = new SnowCrystalRenderer(globalThis.document.createElement('canvas'), 180);
 
-    // 成長序盤（step 220）で直近に凍結したセル群（step 170〜220）の鮮度・凹凸の標準偏差を記録
+    // 成長序盤（step 220）で直近に凍結したセル群（step 170〜220）の鮮度を記録
     sim.step(220);
     renderer.ensureCellBuffers(sim);
     const earlyCells = [];
@@ -1127,32 +1127,74 @@ test('#32 成長に伴う古い内側の線の溶解と透明ガラス描画・�
       }
     }
     assert.ok(earlyCells.length >= 20, '序盤に凍結したセルが十分あること');
-    const measureSpread = (indices, buf) => {
-      let sum = 0;
-      for (const i of indices) sum += buf[i];
-      const mean = sum / indices.length;
-      let v = 0;
-      for (const i of indices) v += (buf[i] - mean) ** 2;
-      return Math.sqrt(v / indices.length);
-    };
     const earlyFreshAvg =
       earlyCells.reduce((acc, i) => acc + renderer.freshnessBuf[i], 0) / earlyCells.length;
-    const earlySpread = measureSpread(earlyCells, renderer.heightBuf);
 
-    // さらに成長させると、同じセル群が内側へ入り鮮度が落ち、細かい凹凸（線）がなめらかに溶ける
+    // 同じセル群の細かな1セル凹凸（高周波のざらつき）を測るヘルパー
+    const measureFineRoughness = (indices) => {
+      let sum = 0;
+      let cnt = 0;
+      for (const i of indices) {
+        // 3Dベベル壁ではなく平らな内側セルに限定して細かな線の残り具合を比較
+        if (renderer.edgeDistBuf[i] < 1.5) continue;
+        const base = i * 6;
+        let nbSum = 0;
+        let nbCnt = 0;
+        for (let d = 0; d < 6; d++) {
+          const ni = sim.neighbors[base + d];
+          if (sim.attached[ni]) {
+            nbSum += renderer.heightBuf[ni];
+            nbCnt++;
+          }
+        }
+        if (nbCnt === 6) {
+          sum += Math.abs(renderer.heightBuf[i] - nbSum / 6);
+          cnt++;
+        }
+      }
+      return cnt > 0 ? sum / cnt : 0;
+    };
+
+    // さらに成長させると、同じセル群が内側へ入り鮮度が低下する
     sim.step(500);
     renderer.ensureCellBuffers(sim);
     const agedFreshAvg =
       earlyCells.reduce((acc, i) => acc + renderer.freshnessBuf[i], 0) / earlyCells.length;
-    const agedSpread = measureSpread(earlyCells, renderer.heightBuf);
 
     assert.ok(
       earlyFreshAvg > 0.45 && agedFreshAvg < 0.05,
       `成長後に古いセルの鮮度が低下すること (${earlyFreshAvg.toFixed(2)} -> ${agedFreshAvg.toFixed(2)})`
     );
+
+    // 3D切子面（外周セルは距離0で低く、内側の平らな面へ滑らかに立ち上がる）が形成されること
+    let maxEdgeDist = 0;
+    let edgeHeightSum = 0;
+    let edgeCount = 0;
+    let innerHeightSum = 0;
+    let innerCount = 0;
+    for (let i = 0; i < sim.cellCount; i++) {
+      if (!sim.attached[i]) continue;
+      const d = renderer.edgeDistBuf[i];
+      if (d > maxEdgeDist) maxEdgeDist = d;
+      if (d === 0) {
+        edgeHeightSum += renderer.heightBuf[i];
+        edgeCount++;
+      } else if (d >= 4) {
+        innerHeightSum += renderer.heightBuf[i];
+        innerCount++;
+      }
+    }
+    assert.ok(maxEdgeDist >= 4 && edgeCount > 10 && innerCount > 10, '3D切子面の距離場が生成されること');
     assert.ok(
-      agedSpread < earlySpread * 0.85,
-      `成長後に古い内側セルの細かい凹凸が溶けてなめらかになること (${earlySpread.toFixed(4)} -> ${agedSpread.toFixed(4)})`
+      innerHeightSum / innerCount > edgeHeightSum / edgeCount + 0.35,
+      '外周より内側の方が高く3Dベベル壁が形成されていること'
+    );
+
+    // 内側の古いセル群は高周波の細かな凹凸が十分に抑えられていること
+    const agedRoughness = measureFineRoughness(earlyCells);
+    assert.ok(
+      agedRoughness < 0.035,
+      `古い内側セルの細かな凹凸が滑らかに溶けていること (${agedRoughness.toFixed(4)})`
     );
 
     // 直近に凍結した外縁セルは鮮度が高く保たれる

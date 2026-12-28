@@ -1,8 +1,11 @@
-import { BACKDROP_THEMES } from './presets.js?v=20261228-16';
+import { BACKDROP_THEMES } from './presets.js?v=20261228-18';
 
 const TWO_INV_SQRT3 = 2 / Math.sqrt(3);
 const HIST_BINS = 64;
 const DISPLAY_MARGIN_SCALE = 1.07;
+const BEVEL_WIDTH_HEX = 3.2;
+const BLOOM_STRENGTH_DIAGONAL = 0.14;
+const BLOOM_STRENGTH_RADIAL = 0.20;
 
 // 斜光暗視野照明（主光＋反対側の補助リム光）の固定ベクトル
 const L1X = -0.58;
@@ -39,10 +42,18 @@ function hexToRgb(hex) {
   ];
 }
 
-function writeLerpRgb(data, ptr, fromRgb, toRgb, t) {
-  data[ptr] = Math.round(fromRgb[0] + (toRgb[0] - fromRgb[0]) * t);
-  data[ptr + 1] = Math.round(fromRgb[1] + (toRgb[1] - fromRgb[1]) * t);
-  data[ptr + 2] = Math.round(fromRgb[2] + (toRgb[2] - fromRgb[2]) * t);
+// 8bitグラデーションの縞模様を消す極微細・決定論的フィルムグレイン（±1.1）
+function pixelGrain(px, py) {
+  let h = Math.imul(px, 374761393) ^ Math.imul(py, 668265263);
+  h = Math.imul(h ^ (h >>> 13), 1274126177);
+  h ^= h >>> 16;
+  return ((h & 255) / 255 - 0.5) * 2.2;
+}
+
+function writeLerpRgb(data, ptr, fromRgb, toRgb, t, grain = 0) {
+  data[ptr] = clamp(Math.round(fromRgb[0] + (toRgb[0] - fromRgb[0]) * t + grain), 0, 255);
+  data[ptr + 1] = clamp(Math.round(fromRgb[1] + (toRgb[1] - fromRgb[1]) * t + grain), 0, 255);
+  data[ptr + 2] = clamp(Math.round(fromRgb[2] + (toRgb[2] - fromRgb[2]) * t + grain), 0, 255);
   data[ptr + 3] = 255;
 }
 
@@ -60,13 +71,14 @@ function fillBackground(data, size, theme) {
       const ny = (py + 0.5 - half) * invHalf;
       for (let px = 0; px < size; px++) {
         const nx = (px + 0.5 - half) * invHalf;
+        const grain = pixelGrain(px, py);
         // 右上の明るい銀白から左下の深い瑠璃色へなめらかに移ろう斜光グラデーション
         const rawT = clamp(0.56 + (-nx * 0.32 + ny * 0.88) * 0.56, 0, 1);
         const t = smoothstep(0.0, 1.0, rawT);
         if (t < 0.48) {
-          writeLerpRgb(data, ptr, topRight, mid, t / 0.48);
+          writeLerpRgb(data, ptr, topRight, mid, t / 0.48, grain);
         } else {
-          writeLerpRgb(data, ptr, mid, bottomLeft, (t - 0.48) / 0.52);
+          writeLerpRgb(data, ptr, mid, bottomLeft, (t - 0.48) / 0.52, grain);
         }
         ptr += 4;
       }
@@ -83,7 +95,7 @@ function fillBackground(data, size, theme) {
     for (let px = 0; px < size; px++) {
       const nx = (px + 0.5 - half) * invHalf;
       const r = Math.min(1.25, Math.sqrt(nx * nx + ny2));
-      writeLerpRgb(data, ptr, inner, outer, smoothstep(0.0, 1.15, r));
+      writeLerpRgb(data, ptr, inner, outer, smoothstep(0.0, 1.15, r), pixelGrain(px, py));
       ptr += 4;
     }
   }
@@ -101,16 +113,17 @@ function computeActiveBounds(sim, size, pxPerHex, padPx = 4, sampleStep = 1) {
   const maxY = Math.min(size - 1 - padPx, Math.ceil(half + activePxR));
   const minX = Math.max(padPx, Math.floor(half - activePxR));
   const maxX = Math.min(size - 1 - padPx, Math.ceil(half + activePxR));
+  const padMargin = sampleStep * 2;
   return {
     activeHexR,
     minY,
     maxY,
     minX,
     maxX,
-    padMinY: Math.max(0, minY - sampleStep),
-    padMaxY: Math.min(size - 1, maxY + sampleStep),
-    padMinX: Math.max(0, minX - sampleStep),
-    padMaxX: Math.min(size - 1, maxX + sampleStep),
+    padMinY: Math.max(0, minY - padMargin),
+    padMaxY: Math.min(size - 1, maxY + padMargin),
+    padMinX: Math.max(0, minX - padMargin),
+    padMaxX: Math.min(size - 1, maxX + padMargin),
     invHaloHex: 1 / Math.max(18, activeHexR),
   };
 }
@@ -132,7 +145,7 @@ function addVaporMist(data, ptr, vapor, i0, i1, i2, w0, w1, w2, fade, vaporTint)
     (i1 >= 0 ? w1 * vapor[i1] : 0) +
     (i2 >= 0 ? w2 * vapor[i2] : 0);
   if (vAvg <= 0.62) return;
-  const mist = smoothstep(0.62, 0.88, vAvg) * fade * fade * 0.08;
+  const mist = smoothstep(0.62, 0.88, vAvg) * fade * fade * 0.06;
   data[ptr] = Math.min(255, data[ptr] + vaporTint[0] * mist);
   data[ptr + 1] = Math.min(255, data[ptr + 1] + vaporTint[1] * mist);
   data[ptr + 2] = Math.min(255, data[ptr + 2] + vaporTint[2] * mist);
@@ -164,7 +177,7 @@ function writeSurfaceSample(
     (f0 ? w0 * heightBuf[i0] : 0) +
     (f1 ? w1 * heightBuf[i1] : 0) +
     (f2 ? w2 * heightBuf[i2] : 0);
-  hImg[pIdx] = hSum * invMask * smoothstep(0.18, 0.55, mask);
+  hImg[pIdx] = hSum * invMask * smoothstep(0.16, 0.55, mask);
 
   const frSum =
     (f0 ? w0 * freshnessBuf[i0] : 0) +
@@ -176,7 +189,7 @@ function writeSurfaceSample(
 /**
  * 凍結セル同士のみで複数パス平滑化し、外周輪郭を鈍らせずに内部の細かい凹凸だけ均した基準面を作る。
  */
-function smoothFrozenHeights(bufA, bufB, attached, neighbors, cellCount, passes = 4) {
+function smoothFrozenHeights(bufA, bufB, attached, neighbors, cellCount, passes) {
   let src = bufA;
   let dst = bufB;
   for (let pass = 0; pass < passes; pass++) {
@@ -205,11 +218,137 @@ function smoothFrozenHeights(bufA, bufB, attached, neighbors, cellCount, passes 
 }
 
 /**
- * 画面空間の3×3 Sobel勾配と曲率（ラプラシアン）を用いて、
- * 透明なガラス氷の背景屈折・純白の鋭い輝き・反対斜面の深い屈折影を合成する。
- * 成長から時間が経った内側ほど細かい線を溶かし、大きな骨格と育つ縁を残す。
+ * 結晶の外周（空気に接するセル）からの厳密な六角格子距離をBFSで算出する。
+ * 等方ぼかしを行わず六角格子そのままの距離を保つことで、60度・120度の角が丸まらず
+ * カミソリのように鋭い切子面の稜線（カットクリスタル）を形成する。
  */
-function shadeOpticalIcePass(data, bgData, hImg, mImg, fImg, size, bounds, theme, sampleStep = 1) {
+function computeEdgeDistance(distBuf, bfsQueue, attached, neighbors, cellCount) {
+  distBuf.fill(-1);
+  let head = 0;
+  let tail = 0;
+
+  for (let i = 0; i < cellCount; i++) {
+    if (!attached[i]) continue;
+    const base = i * 6;
+    let isEdge = false;
+    for (let d = 0; d < 6; d++) {
+      if (!attached[neighbors[base + d]]) {
+        isEdge = true;
+        break;
+      }
+    }
+    if (isEdge) {
+      distBuf[i] = 0;
+      bfsQueue[tail++] = i;
+    }
+  }
+
+  while (head < tail) {
+    const u = bfsQueue[head++];
+    const nextD = distBuf[u] + 1;
+    const base = u * 6;
+    for (let d = 0; d < 6; d++) {
+      const v = neighbors[base + d];
+      if (attached[v] && distBuf[v] < 0) {
+        distBuf[v] = nextD;
+        bfsQueue[tail++] = v;
+      }
+    }
+  }
+}
+
+function blurBloomAxis(src, dst, bw, bMinX, bMaxX, bMinY, bMaxY, offset) {
+  for (let by = bMinY; by <= bMaxY; by++) {
+    const row = by * bw;
+    for (let bx = bMinX; bx <= bMaxX; bx++) {
+      const i = (row + bx) * 3;
+      for (let c = 0; c < 3; c++) {
+        dst[i + c] = src[i - offset + c] * 0.24 + src[i + c] * 0.52 + src[i + offset + c] * 0.24;
+      }
+    }
+  }
+}
+
+/**
+ * 縮小バッファ上の極強い点ハイライトだけを1パス軽く滲ませ、
+ * 鋭いエッジを一切丸めずに氷の冷たいきらめき（ピンポイント光）だけを添える。
+ */
+function applySpecularBloom(data, bloomA, bloomB, bw, bh, size, bounds, strength) {
+  if (strength <= 0) return;
+  const bMinY = Math.max(1, Math.floor(bounds.minY / 4) - 1);
+  const bMaxY = Math.min(bh - 2, Math.ceil(bounds.maxY / 4) + 1);
+  const bMinX = Math.max(1, Math.floor(bounds.minX / 4) - 1);
+  const bMaxX = Math.min(bw - 2, Math.ceil(bounds.maxX / 4) + 1);
+
+  // タイトな3タップ分離ぼかし1回のみ（横→縦：エッジを曇らせない極小ハレーション）
+  blurBloomAxis(bloomA, bloomB, bw, bMinX, bMaxX, bMinY, bMaxY, 3);
+  blurBloomAxis(bloomB, bloomA, bw, bMinX, bMaxX, bMinY, bMaxY, bw * 3);
+
+  // 双線形補間で元の解像度へタイトに加算合成
+  const { minY, maxY, minX, maxX } = bounds;
+  const maxBx = bw - 2;
+  const maxBy = bh - 2;
+  for (let py = minY; py <= maxY; py++) {
+    const fy = clamp(py * 0.25 - 0.375, 0, maxBy);
+    const by0 = Math.floor(fy);
+    const wy = fy - by0;
+    const row0 = by0 * bw;
+    const row1 = (by0 + 1) * bw;
+    const imgRow = py * size;
+
+    for (let px = minX; px <= maxX; px++) {
+      const fx = clamp(px * 0.25 - 0.375, 0, maxBx);
+      const bx0 = Math.floor(fx);
+      const wx = fx - bx0;
+
+      const i00 = (row0 + bx0) * 3;
+      const i10 = i00 + 3;
+      const i01 = (row1 + bx0) * 3;
+      const i11 = i01 + 3;
+
+      const w00 = (1 - wx) * (1 - wy);
+      const w10 = wx * (1 - wy);
+      const w01 = (1 - wx) * wy;
+      const w11 = wx * wy;
+
+      const br =
+        (bloomA[i00] * w00 + bloomA[i10] * w10 + bloomA[i01] * w01 + bloomA[i11] * w11) * strength;
+      const bg =
+        (bloomA[i00 + 1] * w00 + bloomA[i10 + 1] * w10 + bloomA[i01 + 1] * w01 + bloomA[i11 + 1] * w11) *
+        strength;
+      const bb =
+        (bloomA[i00 + 2] * w00 + bloomA[i10 + 2] * w10 + bloomA[i01 + 2] * w01 + bloomA[i11 + 2] * w11) *
+        strength;
+
+      if (br + bg + bb < 1.2) continue;
+      const ptr = (imgRow + px) * 4;
+      data[ptr] = Math.min(255, Math.round(data[ptr] + br));
+      data[ptr + 1] = Math.min(255, Math.round(data[ptr + 1] + bg));
+      data[ptr + 2] = Math.min(255, Math.round(data[ptr + 2] + bb));
+    }
+  }
+}
+
+/**
+ * 物理ガラス光学シェーダー：
+ * - 3D切子面の厚み（二重輪郭・斜め壁）と広域・細密の2スケール曲率
+ * - スネルの法則に基づく背景屈折＋微細プリズム色分散＋深い瑠璃色の屈折影
+ * - 氷の屈折率（n=1.31）のフレネル反射＋スタジオ斜光の環境映り込み
+ * - マクロレンズ特有のハイライト滲み（ブルーム）バッファ収集
+ */
+function shadeOpticalIcePass(
+  data,
+  bgData,
+  hImg,
+  mImg,
+  fImg,
+  bloomBuf,
+  bloomW,
+  size,
+  bounds,
+  theme,
+  sampleStep = 1
+) {
   const { minY, maxY, minX, maxX } = bounds;
   const {
     iceBase,
@@ -243,21 +382,41 @@ function shadeOpticalIcePass(data, bgData, hImg, mImg, fImg, size, bounds, theme
 
   const isDiagonal = bgMode === 'diagonal';
   const maxCoord = size - 1;
-  // 画面解像度に合わせて屈折シフト量を比例させ、ライブ表示とPNG書き出しで同じ屈折感にする
-  const refrPx = (size / 520) * (isDiagonal ? 165 : 46) * refractStrength;
+  const resScale = size / 520;
+  const refrPx = resScale * (isDiagonal ? 185 : 54) * refractStrength;
+  const shadowDx = Math.max(2, Math.round(4 * resScale));
+  const shadowDy = Math.max(2, Math.round(6 * resScale));
 
+  const step2 = sampleStep * 2;
   const rowStep = size * sampleStep;
-  const startY = Math.max(sampleStep, minY);
-  const endY = Math.min(size - 1 - sampleStep, maxY);
-  const startX = Math.max(sampleStep, minX);
-  const endX = Math.min(size - 1 - sampleStep, maxX);
+  const rowStep2 = size * step2;
+  const startY = Math.max(step2, minY);
+  const endY = Math.min(size - 1 - step2, maxY);
+  const startX = Math.max(step2, minX);
+  const endX = Math.min(size - 1 - step2, maxX);
 
   for (let py = startY; py <= endY; py++) {
     const row = py * size;
+    const by = py >> 2;
+    const bloomRow = by * bloomW;
     for (let px = startX; px <= endX; px++) {
       const pIdx = row + px;
       const mask = mImg[pIdx];
-      if (mask <= 0.31) continue;
+
+      // 斜光モードでは結晶のすぐ下に極薄いガラス透過影を落とし、スライド上の立体感を演出
+      if (mask <= 0.31) {
+        if (isDiagonal && px >= shadowDx && py >= shadowDy) {
+          const castMask = mImg[(py - shadowDy) * size + (px - shadowDx)];
+          if (castMask > 0.35) {
+            const ptr = pIdx * 4;
+            const sh = (castMask - 0.35) * 0.22;
+            data[ptr] = Math.round(data[ptr] + (drR - data[ptr]) * sh);
+            data[ptr + 1] = Math.round(data[ptr + 1] + (drG - data[ptr + 1]) * sh);
+            data[ptr + 2] = Math.round(data[ptr + 2] + (drB - data[ptr + 2]) * sh);
+          }
+        }
+        continue;
+      }
 
       const alpha = smoothstep(0.31, 0.55, mask);
       if (alpha <= 0.004) continue;
@@ -272,14 +431,21 @@ function shadeOpticalIcePass(data, bgData, hImg, mImg, fImg, size, bounds, theme
       const hB = hImg[pIdx + rowStep];
       const hBR = hImg[pIdx + rowStep + sampleStep];
 
-      // 滑らかな画面空間法線と曲率（三角メッシュのギザつきを完全に排除）
+      // 鋭い1px主体＋補助の曲率で、丸みのないカミソリのような稜線と角の折り目を捉える
       const gx = (hTR + 2 * hR + hBR - (hTL + 2 * hL + hBL)) * 0.25;
       const gy = (hBL + 2 * hB + hBR - (hTL + 2 * hT + hTR)) * 0.25;
-      const lap = hC - (hT + hB + hL + hR) * 0.25;
-      const ridge = clamp(lap * 9.5, 0, 0.95);
-      const groove = clamp(-lap * 9.5, 0, 0.95);
+      const lap1 = hC - (hT + hB + hL + hR) * 0.25;
+      const lap2 =
+        hC -
+        (hImg[pIdx - rowStep2] +
+          hImg[pIdx + rowStep2] +
+          hImg[pIdx - step2] +
+          hImg[pIdx + step2]) *
+          0.25;
+      const ridge = clamp(lap1 * 12.5 + lap2 * 2.2, 0, 1.0);
+      const groove = clamp(-lap1 * 12.5 - lap2 * 2.2, 0, 1.0);
 
-      // 外周輪郭の向き（外向き法線）から、光の当たる縁と暗い屈折縁を切り分ける
+      // 外周輪郭の向き（外向き法線）：立ち上がりを鋭くし、冷たい結晶のエッジを際立たせる
       const mgx = mImg[pIdx + sampleStep] - mImg[pIdx - sampleStep];
       const mgy = mImg[pIdx + rowStep] - mImg[pIdx - rowStep];
       let outerRim = 0;
@@ -289,57 +455,66 @@ function shadeOpticalIcePass(data, bgData, hImg, mImg, fImg, size, bounds, theme
       let ey = 0;
       if (mgx !== 0 || mgy !== 0) {
         const mLen = Math.hypot(mgx, mgy);
-        outerRim = clamp(mLen * 1.18, 0, 1);
+        outerRim = clamp(mLen * 1.32, 0, 1);
         if (mLen > 0.001) {
           const invLen = -1 / mLen;
           ex = mgx * invLen;
           ey = mgy * invLen;
           const rimDot1 = ex * L1X + ey * L1Y;
           const rimDot2 = ex * L2X + ey * L2Y;
-          litRim = outerRim * clamp(Math.max(0, rimDot1) * 0.95 + Math.max(0, rimDot2) * 0.45, 0, 1);
-          shadowRim = outerRim * clamp(Math.max(0, -rimDot1) * 0.85, 0, 1);
+          litRim =
+            outerRim * clamp(Math.max(0, rimDot1) * 1.05 + Math.max(0, rimDot2) * 0.56, 0, 1);
+          shadowRim = outerRim * clamp(Math.max(0, -rimDot1) * 0.92, 0, 1);
         }
       }
 
-      const nx = -gx * 5.6;
-      const ny = -gy * 5.6;
+      // 鋭く切り立った切子面の法線
+      const nx = -gx * 8.4;
+      const ny = -gy * 8.4;
       const nInv = 1 / Math.sqrt(nx * nx + ny * ny + 1.0);
       const nnx = nx * nInv;
       const nny = ny * nInv;
       const nnz = nInv;
 
-      // 主光＋反対側補助光による斜光ライティング
+      // 反射ベクトル（視線(0,0,1)に対する鏡面反射）で冷たいシャープな反射帯を映し込む
+      const refX = 2 * nnz * nnx;
+      const refY = 2 * nnz * nny;
+      const envKey = smoothstep(0.26, 0.78, -(refX * 0.46 + refY * 0.89));
+      const envFill = smoothstep(0.38, 0.88, refX * 0.58 + refY * 0.81);
+
       const diff1 = Math.max(0, nnx * L1X + nny * L1Y + nnz * L1Z);
       const diff2 = Math.max(0, nnx * L2X + nny * L2Y + nnz * L2Z);
-      // 光源と逆向きに傾いた切子面（深い屈折影が入る側）
-      const backTilt = clamp(-(nnx * L1X + nny * L1Y) * 1.35, 0, 1);
+      const backTilt = clamp(-(nnx * L1X + nny * L1Y) * 1.55, 0, 1);
 
+      // 針のように鋭い結晶カットの鏡面反射（nh1^64, nh2^36）
       const nh1 = Math.max(0, nnx * H1X + nny * H1Y + nnz * H1Z);
       const s1_2 = nh1 * nh1;
       const s1_4 = s1_2 * s1_2;
       const s1_8 = s1_4 * s1_4;
       const s1_16 = s1_8 * s1_8;
-      const spec1 = s1_16 * s1_8 * s1_4 * s1_2; // nh1^30
+      const s1_32 = s1_16 * s1_16;
+      const spec1 = s1_32 * s1_32; // nh1^64
 
       const nh2 = Math.max(0, nnx * H2X + nny * H2Y + nnz * H2Z);
       const s2_2 = nh2 * nh2;
       const s2_4 = s2_2 * s2_2;
-      const s2_16 = s2_4 * s2_4 * s2_4 * s2_4;
-      const spec2 = s2_16 * s2_4; // nh2^20
+      const s2_8 = s2_4 * s2_4;
+      const s2_16 = s2_8 * s2_8;
+      const spec2 = s2_16 * s2_16 * s2_4; // nh2^36
 
-      // 境界の段差で一律に白くならないよう、外周付近のフレネルと稜線は光の向きで強弱をつける
+      // 氷の屈折率（n=1.31）のフレネル曲線：平らな面は完全透明、急傾斜の切子面だけ鋭く反射
       const omz = 1 - nnz;
-      const rawFresnel = clamp(omz * Math.sqrt(omz) * 2.15, 0, 1);
-      const dirFactor = clamp(0.18 + diff1 * 0.96 + diff2 * 0.42, 0.18, 1.0);
+      const rawFresnel = clamp(omz * Math.sqrt(omz) * 2.35, 0, 1);
+      const dirFactor = clamp(0.18 + diff1 * 0.96 + diff2 * 0.46, 0.18, 1.0);
       const edgeScale = 1 - outerRim * (1 - dirFactor);
 
-      // 成長から時間が経った内側ほど細かい線を透かして消し、強い骨格の筋と外周・育つ先端を残す
+      // 成長から時間が経った内側ほど細かいノイズを透かし、鋭い切子面の稜線と大きな骨格を残す
       const fresh = fImg[pIdx];
       const clearMask = (1 - outerRim) * (1 - fresh);
-      const ridgeKeep = 1 - clearMask * (1 - smoothstep(0.18, 0.52, ridge) * 0.52);
-      const slopeKeep = 1 - clearMask * (1 - smoothstep(0.18, 0.54, rawFresnel) * 0.50);
-      const grooveKeep = 1 - clearMask * 0.58;
-      const specKeep = 0.42 + 0.58 * slopeKeep;
+      const ridgeKeep = 1 - clearMask * (1 - smoothstep(0.15, 0.42, ridge) * 0.90);
+      const slopeKeep = 1 - clearMask * (1 - smoothstep(0.14, 0.44, rawFresnel) * 0.82);
+      const grooveKeep = 1 - clearMask * (1 - smoothstep(0.15, 0.42, groove) * 0.88);
+      const specKeep = 0.50 + 0.50 * slopeKeep;
 
       const fresnel = rawFresnel * edgeScale * slopeKeep;
       const ridgeDir = ridge * edgeScale * ridgeKeep;
@@ -347,110 +522,142 @@ function shadeOpticalIcePass(data, bgData, hImg, mImg, fImg, size, bounds, theme
       const effBackTilt = backTilt * slopeKeep;
       const effSpec1 = spec1 * specKeep;
       const effSpec2 = spec2 * specKeep;
-      const thickness = clamp((hC - 0.22) / 0.96, 0, 1);
 
-      // 1. 本物のガラス屈折（スネルの法則）：外向きの斜面ほど反対側の背景色を引き込む（微小な色分散つき）
+      // 斜光モードの上向き切子面は、白反射で濁らせず深い瑠璃の屈折色をくっきり通す
+      const upperBevelShadow = isDiagonal
+        ? clamp(-nny * slopeKeep * 1.15 + Math.max(0, -ey) * outerRim * 1.15, 0, 1)
+        : 0;
+      const envAtten = isDiagonal ? 1 - upperBevelShadow * 0.78 : 1;
+      const envReflect = clamp(
+        rawFresnel * slopeKeep * envAtten * (envKey * 0.88 + envFill * 0.64),
+        0,
+        1
+      );
+      const thickness = clamp((hC - 0.14) / 0.95, 0, 1);
+
+      // 1. スネルの法則による背景屈折＋微細プリズム色分散
       const ptr = pIdx * 4;
       let bgR = data[ptr];
       let bgG = data[ptr + 1];
       let bgB = data[ptr + 2];
 
       const tiltMag = Math.abs(nnx) + Math.abs(nny) + outerRim;
-      if (bgData && tiltMag > 0.03) {
-        const refrScale = 0.35 + 0.65 * slopeKeep;
+      if (bgData && tiltMag > 0.025) {
+        const refrScale = 0.42 + 0.58 * slopeKeep;
         const rvx = nnx * refrScale + ex * outerRim * 1.15;
         const rvy = nny * refrScale + ey * outerRim * 1.15;
         const dxG = rvx * refrPx;
         const dyG = rvy * refrPx;
 
-        // 微細なプリズム色分散（氷の屈折率差により反対側へ曲げてサンプル）
-        const rx = clamp(Math.round(px - dxG * 0.93), 0, maxCoord);
-        const ry = clamp(Math.round(py - dyG * 0.93), 0, maxCoord);
+        const rx = clamp(Math.round(px - dxG * 0.91), 0, maxCoord);
+        const ry = clamp(Math.round(py - dyG * 0.91), 0, maxCoord);
         const gxPx = clamp(Math.round(px - dxG), 0, maxCoord);
         const gyPx = clamp(Math.round(py - dyG), 0, maxCoord);
-        const bx = clamp(Math.round(px - dxG * 1.08), 0, maxCoord);
-        const by = clamp(Math.round(py - dyG * 1.08), 0, maxCoord);
+        const bx = clamp(Math.round(px - dxG * 1.10), 0, maxCoord);
+        const by = clamp(Math.round(py - dyG * 1.10), 0, maxCoord);
 
         const refrMix = clamp(
-          alpha * (rawFresnel * slopeKeep * (isDiagonal ? 1.45 : 1.1) + outerRim * 0.96),
+          alpha * (rawFresnel * slopeKeep * (isDiagonal ? 1.65 : 1.25) + outerRim * 0.96),
           0,
           0.98
         );
-        const refrR = bgData[(ry * size + rx) * 4];
-        const refrG = bgData[(gyPx * size + gxPx) * 4 + 1];
-        const refrB = bgData[(by * size + bx) * 4 + 2];
-
-        bgR += (refrR - bgR) * refrMix;
-        bgG += (refrG - bgG) * refrMix;
-        bgB += (refrB - bgB) * refrMix;
+        bgR += (bgData[(ry * size + rx) * 4] - bgR) * refrMix;
+        bgG += (bgData[(gyPx * size + gxPx) * 4 + 1] - bgG) * refrMix;
+        bgB += (bgData[(by * size + bx) * 4 + 2] - bgB) * refrMix;
       }
 
-      // 2. 切子面の裏側・くぼみに入る「深い瑠璃色の屈折影」（純白の線のすぐ隣を引き締める）
-      const upperBevelShadow = isDiagonal
-        ? clamp((-nny * slopeKeep * 0.72 + Math.max(0, -ey) * outerRim * 0.95), 0, 1)
-        : 0;
+      // 凸レンズ状の稜線を通る微かな集光（コースティクス）
+      if (ridgeDir > 0.14) {
+        const caustic = ridgeDir * 28;
+        bgR = Math.min(255, bgR + caustic * 0.88);
+        bgG = Math.min(255, bgG + caustic * 0.94);
+        bgB = Math.min(255, bgB + caustic);
+      }
+
+      // 2. 切子面の裏側・溝に入る深い瑠璃色の全反射影（純白ハイライトのすぐ隣を引き締める）
       const darkRefract = clamp(
         alpha *
           bevelShadowStrength *
-          (effGroove * 0.78 +
-            effBackTilt * 0.56 +
-            shadowRim * (isDiagonal ? 0.52 : 0.44) +
-            upperBevelShadow * 0.65),
+          (effGroove * 0.92 +
+            effBackTilt * 0.68 +
+            shadowRim * (isDiagonal ? 0.60 : 0.50) +
+            upperBevelShadow * 0.95),
         0,
-        0.86
+        0.92
       );
       bgR += (drR - bgR) * darkRefract;
       bgG += (drG - bgG) * darkRefract;
       bgB += (drB - bgB) * darkRefract;
 
-      // 3. ガラス本体の透過と、純白にきらめく宝石エッジ・骨格リブ
+      // 3. ガラス本体の透過と、スタジオ環境反射・純白の宝石エッジ合成
+      const fresnelOp = fresnel * (isDiagonal ? 0.34 * envAtten : 0.34);
       const glassOpacity = clamp(
         glassBaseOpacity +
-          thickness * thickness * 0.018 +
-          fresnel * 0.42 +
-          outerRim * 0.08 +
-          litRim * 0.48 +
-          ridgeDir * 0.36 +
-          effSpec1 * 0.72 +
-          effSpec2 * 0.34,
+          thickness * thickness * 0.012 +
+          fresnelOp +
+          envReflect * 0.56 +
+          outerRim * (isDiagonal ? 0.04 : 0.08) +
+          litRim * 0.54 +
+          ridgeDir * 0.50 +
+          effSpec1 * 0.88 +
+          effSpec2 * 0.44,
         0,
-        0.96
+        0.98
       );
 
-      const midMix = thickness * 0.48;
-      let r = baseR + midMix * spanR + diff1 * 30 + diff2 * 15 - effGroove * grR;
-      let g = baseG + midMix * spanG + diff1 * 34 + diff2 * 18 - effGroove * grG;
-      let b = baseB + midMix * spanB + diff1 * 26 + diff2 * 20 - effGroove * grB;
+      const midMix = thickness * 0.45;
+      let r = baseR + midMix * spanR + diff1 * 28 + diff2 * 14 - effGroove * grR;
+      let g = baseG + midMix * spanG + diff1 * 32 + diff2 * 17 - effGroove * grG;
+      let b = baseB + midMix * spanB + diff1 * 24 + diff2 * 19 - effGroove * grB;
 
-      // 縁と斜面は透明感のある氷白（iceMid）へ寄せ、強い光・稜線・鏡面反射で純白（iceBright）へ抜ける
-      const iceGlow = clamp(fresnel * 0.56 + litRim * 0.62 + outerRim * 0.16, 0, 0.92);
+      const iceGlow = clamp(fresnel * 0.52 + envReflect * 0.58 + litRim * 0.62 + outerRim * 0.16, 0, 0.95);
       r += (midR - r) * iceGlow;
       g += (midG - g) * iceGlow;
       b += (midB - b) * iceGlow;
 
       const shine = clamp(
-        fresnel * dirFactor * 0.52 +
-          litRim * 0.74 +
-          ridgeDir * 0.72 +
+        envReflect * 0.78 +
+          fresnel * dirFactor * 0.46 +
+          litRim * 0.80 +
+          ridgeDir * 0.78 +
           effSpec1 * 1.0 +
-          effSpec2 * 0.62,
+          effSpec2 * 0.72,
         0,
-        0.98
+        0.99
       );
       r += (brR - r) * shine;
       g += (brG - g) * shine;
       b += (brB - b) * shine;
 
-      // ごく繊細な光学分散ハイライト
-      r = clamp(r + effSpec2 * 14 - effSpec1 * 3, 0, 255);
+      // 微細な光学分散ハイライト
+      r = clamp(r + effSpec2 * 12 - effSpec1 * 2, 0, 255);
       g = clamp(g + effSpec1 * 4, 0, 255);
-      b = clamp(b + effSpec1 * 14, 0, 255);
+      b = clamp(b + effSpec1 * 12, 0, 255);
 
       const op = alpha * glassOpacity;
       const invOp = 1 - op;
-      data[ptr] = Math.round(bgR * invOp + r * op);
-      data[ptr + 1] = Math.round(bgG * invOp + g * op);
-      data[ptr + 2] = Math.round(bgB * invOp + b * op);
+      const outR = Math.round(bgR * invOp + r * op);
+      const outG = Math.round(bgG * invOp + g * op);
+      const outB = Math.round(bgB * invOp + b * op);
+      data[ptr] = outR;
+      data[ptr + 1] = outG;
+      data[ptr + 2] = outB;
+
+      // 4. 極端に強い点状の純白きらめきだけブルームへ蓄積（エッジ全体の輪郭は一切ぼかさない）
+      if (bloomBuf) {
+        const sparkle = clamp(
+          (effSpec1 * 1.35 + effSpec2 * 0.65 + litRim * 0.45 + ridgeDir * 0.45) * alpha - 0.72,
+          0,
+          1
+        );
+        if (sparkle > 0) {
+          const bIdx = (bloomRow + (px >> 2)) * 3;
+          const weight = sparkle * 0.12;
+          bloomBuf[bIdx] += outR * weight;
+          bloomBuf[bIdx + 1] += outG * weight;
+          bloomBuf[bIdx + 2] += outB * weight;
+        }
+      }
     }
   }
 }
@@ -467,10 +674,14 @@ export class SnowCrystalRenderer {
     this.offCtx = this.offscreen.getContext('2d');
     this.imageData = this.offCtx.createImageData(bufferSize, bufferSize);
 
-    // 画面空間法線計算用の再利用バッファ（フレームごとのGC発生を防止）
+    // 画面空間法線・ブルーム用の再利用バッファ（フレームごとのGC発生を防止）
     this.heightImg = new Float32Array(bufferSize * bufferSize);
     this.maskImg = new Float32Array(bufferSize * bufferSize);
     this.freshnessImg = new Float32Array(bufferSize * bufferSize);
+    this.bloomW = Math.ceil(bufferSize / 4) + 2;
+    this.bloomH = Math.ceil(bufferSize / 4) + 2;
+    this.bloomA = new Float32Array(this.bloomW * this.bloomH * 3);
+    this.bloomB = new Float32Array(this.bloomW * this.bloomH * 3);
     this.histBins = new Uint32Array(HIST_BINS);
 
     this.theme = BACKDROP_THEMES[0];
@@ -485,6 +696,9 @@ export class SnowCrystalRenderer {
     this.rawHeightBuf = null;
     this.smoothBufA = null;
     this.smoothBufB = null;
+    this.medSmoothBuf = null;
+    this.edgeDistBuf = null;
+    this.bfsQueue = null;
     this.freshnessBuf = null;
   }
 
@@ -514,9 +728,8 @@ export class SnowCrystalRenderer {
   }
 
   /**
-   * 結晶氷質量 c[i] を 2%〜98.5% パーセンタイルで正規化し、
-   * 成長から時間が経った内側ほど細かい凹凸をなめらかに溶かしつつ
-   * 大きな骨格の筋と育ったばかりの縁を際立たせる高さ場・鮮度場を作る。
+   * 結晶氷質量 c[i] の正規化・外周からの直線的な3D切子面・骨格リブ抽出を行い、
+   * 角の鋭いカットクリスタル氷の高さ場・鮮度場を構築する。
    */
   ensureCellBuffers(sim) {
     const n = sim.cellCount;
@@ -525,6 +738,9 @@ export class SnowCrystalRenderer {
       this.rawHeightBuf = new Float32Array(n);
       this.smoothBufA = new Float32Array(n);
       this.smoothBufB = new Float32Array(n);
+      this.medSmoothBuf = new Float32Array(n);
+      this.edgeDistBuf = new Float32Array(n);
+      this.bfsQueue = new Int32Array(n);
       this.freshnessBuf = new Float32Array(n);
     }
 
@@ -598,7 +814,7 @@ export class SnowCrystalRenderer {
     for (let i = 0; i < n; i++) {
       if (attached[i]) {
         const norm = clamp((crystalMass[i] - minC) * invRange, 0, 1);
-        const h = 0.24 + Math.pow(norm, 0.82) * 0.96;
+        const h = 0.20 + Math.pow(norm, 0.84) * 0.90;
         rawHeightBuf[i] = h;
         this.smoothBufA[i] = h;
         if (frozenStep && frozenStep[i] >= 0) {
@@ -610,17 +826,44 @@ export class SnowCrystalRenderer {
       }
     }
 
-    const smoothed = smoothFrozenHeights(this.smoothBufA, this.smoothBufB, attached, neighbors, n);
+    // 1. 外周からの厳密な六角格子距離場（60度・120度の角を丸めず鋭い切子面を形成）
+    computeEdgeDistance(this.edgeDistBuf, this.bfsQueue, attached, neighbors, n);
 
-    // 古いセルほど細かい線を基準面へ溶かし、太い骨格の段差だけ繊細に残す
+    // 2. 2段階の平滑化：中スケール（1パスのみで鋭い六角稜線を維持）と大スケール（広域の厚み）
+    const medSrc = smoothFrozenHeights(this.smoothBufA, this.smoothBufB, attached, neighbors, n, 1);
+    this.medSmoothBuf.set(medSrc);
+    const macroSrc = smoothFrozenHeights(
+      medSrc,
+      medSrc === this.smoothBufA ? this.smoothBufB : this.smoothBufA,
+      attached,
+      neighbors,
+      n,
+      5
+    );
+
+    const edgeDistBuf = this.edgeDistBuf;
+    const medSmoothBuf = this.medSmoothBuf;
+
+    // 3. 直線的な切子面（丸みのない角張った傾斜面＋鋭い内側の折り目）と骨格リブを合成
     for (let i = 0; i < n; i++) {
       if (!attached[i]) continue;
+      // S字丸めを排し、直線的に立ち上がって内側の肩でパキッと水平面へ折れるカットクリスタル断面
+      const bevelH = clamp(edgeDistBuf[i] / BEVEL_WIDTH_HEX, 0, 1);
+
       const raw = rawHeightBuf[i];
-      const smooth = smoothed[i];
-      const ageClear = 1 - freshnessBuf[i];
-      const majorRibKeep = smoothstep(0.065, 0.25, Math.abs(raw - smooth)) * 0.44;
-      const dissolve = ageClear * (0.94 - majorRibKeep);
-      heightBuf[i] = raw + (smooth - raw) * dissolve;
+      const med = medSmoothBuf[i];
+      const macro = macroSrc[i];
+      const fresh = freshnessBuf[i];
+      const ageClear = 1 - fresh;
+
+      // 細かいノイズは成長後に透かして消し、強い骨格の筋・六角段差は鋭い折り目として残す
+      const ribDelta = med - macro;
+      const ribMag = Math.abs(ribDelta);
+      const ribGate = smoothstep(0.016, 0.088, ribMag);
+      const sculptedRib = ribDelta * (0.16 + 0.84 * ribGate) * (1 - ageClear * 0.22);
+      const microDetail = (raw - med) * (0.04 + 0.65 * fresh);
+
+      heightBuf[i] = 0.08 + bevelH * 0.62 + (macro - 0.20) * 0.22 + sculptedRib * 1.45 + microDetail;
     }
   }
 
@@ -692,7 +935,7 @@ export class SnowCrystalRenderer {
   }
 
   /**
-   * ライブ表示用の高速光学レンダリング（事前キャッシュマップ＋2パスSobel）
+   * ライブ表示用の高速光学レンダリング（3D切子面＋画面空間ガラス研磨＋屈折＆ブルーム）
    */
   renderFast(sim) {
     const size = this.bufferSize;
@@ -713,7 +956,7 @@ export class SnowCrystalRenderer {
     const mImg = this.maskImg;
     const fImg = this.freshnessImg;
 
-    const bounds = computeActiveBounds(sim, size, pxPerHex, 2, 1);
+    const bounds = computeActiveBounds(sim, size, pxPerHex, 4, 1);
     const { activeHexR, padMinY, padMaxY, padMinX, padMaxX, invHaloHex } = bounds;
     const { haloColor: halo, haloStrength = 0.05, vaporTint, bgMode = 'radial' } = theme;
     const showMist = bgMode !== 'diagonal';
@@ -783,8 +1026,13 @@ export class SnowCrystalRenderer {
       }
     }
 
-    // Pass 2: 透明ガラス氷の屈折＆暗視野シェーディング
-    shadeOpticalIcePass(data, bgData, hImg, mImg, fImg, size, bounds, theme, 1);
+    // Pass 2: 物理ガラス屈折・鋭利な切子面シェーディング＋点ハイライト抽出（画面ぼかしなしでエッジを維持）
+    this.bloomA.fill(0);
+    shadeOpticalIcePass(data, bgData, hImg, mImg, fImg, this.bloomA, this.bloomW, size, bounds, theme, 1);
+
+    // Pass 3: 強い点ハイライトのみに極小の冷たいきらめき（タイトブルーム）を添える
+    const bloomStrength = bgMode === 'diagonal' ? BLOOM_STRENGTH_DIAGONAL : BLOOM_STRENGTH_RADIAL;
+    applySpecularBloom(data, this.bloomA, this.bloomB, this.bloomW, this.bloomH, size, bounds, bloomStrength);
   }
 
   /**
@@ -807,9 +1055,9 @@ export class SnowCrystalRenderer {
     const half = size * 0.5;
     const hexPerPx = computeHexPerPx(sim.radius, half);
     const sampleStep = Math.max(1, Math.round(size / 540));
-    const bounds = computeActiveBounds(sim, size, 1 / hexPerPx, sampleStep + 1, sampleStep);
+    const bounds = computeActiveBounds(sim, size, 1 / hexPerPx, sampleStep * 3, sampleStep);
     const { activeHexR, padMinY, padMaxY, padMinX, padMaxX, invHaloHex } = bounds;
-    const { haloColor: halo, haloStrength = 0.05 } = theme;
+    const { haloColor: halo, haloStrength = 0.05, bgMode = 'radial' } = theme;
 
     for (let py = padMinY; py <= padMaxY; py++) {
       const dy = py + 0.5 - half;
@@ -880,7 +1128,14 @@ export class SnowCrystalRenderer {
       }
     }
 
-    shadeOpticalIcePass(data, bgData, hImg, mImg, fImg, size, bounds, theme, sampleStep);
+    const bw = Math.ceil(size / 4) + 2;
+    const bh = Math.ceil(size / 4) + 2;
+    const bloomA = new Float32Array(bw * bh * 3);
+    const bloomB = new Float32Array(bw * bh * 3);
+
+    shadeOpticalIcePass(data, bgData, hImg, mImg, fImg, bloomA, bw, size, bounds, theme, sampleStep);
+    const bloomStrength = bgMode === 'diagonal' ? BLOOM_STRENGTH_DIAGONAL : BLOOM_STRENGTH_RADIAL;
+    applySpecularBloom(data, bloomA, bloomB, bw, bh, size, bounds, bloomStrength);
   }
 
   render(sim) {
