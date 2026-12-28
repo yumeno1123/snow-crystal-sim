@@ -533,11 +533,29 @@ test('#19 スマホ表示で結晶プレビューと環境マップが隣接配�
     /@media\s*\(max-width:\s*860px\)[\s\S]*body:not\(\.focus-mode\)\s+\.stage-column,\s*body:not\(\.focus-mode\)\s+\.control-column\s*\{[^}]*display:\s*contents;/
   );
   assert.match(css, /body:not\(\.focus-mode\)\s+\.stage-preview\s*\{[^}]*order:\s*1;/);
-  assert.match(css, /body:not\(\.focus-mode\)\s+\.diagram-section\s*\{[^}]*order:\s*2;/);
-  assert.match(css, /body:not\(\.focus-mode\)\s+\.action-bar\s*\{[^}]*order:\s*3;/);
-  assert.match(css, /body:not\(\.focus-mode\)\s+\.presets-drawer\s*\{[^}]*order:\s*4;/);
-  assert.match(css, /body:not\(\.focus-mode\)\s+\.advanced-drawer\s*\{[^}]*order:\s*5;/);
+  assert.match(css, /body:not\(\.focus-mode\)\s+\.light-bar\s*\{[^}]*order:\s*2;/);
+  assert.match(css, /body:not\(\.focus-mode\)\s+\.diagram-section\s*\{[^}]*order:\s*3;/);
+  assert.match(css, /body:not\(\.focus-mode\)\s+\.action-bar\s*\{[^}]*order:\s*4;/);
+  assert.match(css, /body:not\(\.focus-mode\)\s+\.presets-drawer\s*\{[^}]*order:\s*5;/);
+  assert.match(css, /body:not\(\.focus-mode\)\s+\.advanced-drawer\s*\{[^}]*order:\s*6;/);
   assert.match(css, /body:not\(\.focus-mode\)\s+\.canvas-frame\s*\{[^}]*max-height:\s*42svh;/);
+  // 2カラム（iPad・PC）では左列がプレビューまで、右列に連続おまかせ以降を配置すること
+  const stageSection = html.slice(
+    html.indexOf('<section class="stage-column"'),
+    html.indexOf('<aside class="control-column"')
+  );
+  const controlSection = html.slice(
+    html.indexOf('<aside class="control-column"'),
+    html.indexOf('</aside>')
+  );
+  assert.match(stageSection, /class="canvas-frame"[\s\S]*?id="btn-toggle-3d"/);
+  assert.equal(stageSection.includes('id="light-bar-actions"'), false);
+  assert.equal(stageSection.includes('class="action-bar"'), false);
+  assert.match(
+    controlSection,
+    /id="btn-slideshow"[\s\S]*?class="action-bar"[\s\S]*?class="control-section diagram-section"/
+  );
+  assert.match(css, /\.save-popover\s*\{[^}]*top:\s*calc\(100%\s*\+\s*8px\);/s);
 });
 
 test('#20 環境マップのダブルタップ再生成が誤爆防止・ハンドル維持・Enter対応つきで動作する', () => {

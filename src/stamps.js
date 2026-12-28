@@ -1,4 +1,4 @@
-import { PRESETS, AUTO_DRIFT_MODES } from './presets.js?v=20261228-36';
+import { PRESETS, AUTO_DRIFT_MODES } from './presets.js?v=20261228-37';
 
 export const STAMP_STORAGE_KEY = 'snow_crystal_atelier_stamps_v1';
 

@@ -1,6 +1,6 @@
-import { STAMP_CATALOG, getStampById } from './stamps.js?v=20261228-36';
-import { createStampIconSvg } from './stamp-icons.js?v=20261228-36';
-import { isSafeThumbnailUrl } from './gallery.js?v=20261228-36';
+import { STAMP_CATALOG, getStampById } from './stamps.js?v=20261228-37';
+import { createStampIconSvg } from './stamp-icons.js?v=20261228-37';
+import { isSafeThumbnailUrl } from './gallery.js?v=20261228-37';
 
 export function syncStampStatusPill(el, count) {
   if (!el) return;

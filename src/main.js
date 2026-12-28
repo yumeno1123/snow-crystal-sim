@@ -10,31 +10,31 @@ import {
   describeHumidity,
   createRandomSeed,
   createRandomCondition,
-} from './presets.js?v=20261228-36';
-import { SnowCrystalSimulation } from './simulation.js?v=20261228-36';
-import { SnowCrystalRenderer, MAX_LIGHT_ELEVATION } from './renderer.js?v=20261228-36';
+} from './presets.js?v=20261228-37';
+import { SnowCrystalSimulation } from './simulation.js?v=20261228-37';
+import { SnowCrystalRenderer, MAX_LIGHT_ELEVATION } from './renderer.js?v=20261228-37';
 import {
   SnowCrystalRenderer3D,
   DEFAULT_3D_POSE,
   quatFromEuler,
   isWebGLSupported,
-} from './renderer3d.js?v=20261228-36';
-import { CrystalGallery, STORAGE_KEY } from './gallery.js?v=20261228-36';
-import { ConditionDiagram } from './diagram.js?v=20261228-36';
+} from './renderer3d.js?v=20261228-37';
+import { CrystalGallery, STORAGE_KEY } from './gallery.js?v=20261228-37';
+import { ConditionDiagram } from './diagram.js?v=20261228-37';
 import {
   STAMP_STORAGE_KEY,
   getStampById,
   classifyPresetByCondition,
   classifyCrystalStamp,
   StampBook,
-} from './stamps.js?v=20261228-36';
+} from './stamps.js?v=20261228-37';
 import {
   renderStageTriviaView,
   renderStampBookView,
   renderStampDetailView,
   renderGalleryView,
-} from './collection-ui.js?v=20261228-36';
-import { IceSoundEngine, SOUND_STORAGE_KEY } from './sound.js?v=20261228-36';
+} from './collection-ui.js?v=20261228-37';
+import { IceSoundEngine, SOUND_STORAGE_KEY } from './sound.js?v=20261228-37';
 
 const DEFAULT_3D_QUAT = quatFromEuler(
   DEFAULT_3D_POSE.rotX,

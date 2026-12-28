@@ -189,19 +189,21 @@ input {
   border: 1px solid rgba(255, 255, 255, 0.35);
 }
 
-/* メイン2カラム構成 */
+/* メイン2カラム構成（左：プレビュー／右：見え方・操作・環境マップ・設定） */
 .studio-layout {
   display: grid;
-  grid-template-columns: minmax(0, 1.2fr) minmax(300px, 390px);
-  gap: 32px;
+  grid-template-columns: minmax(0, 1.2fr) minmax(320px, 400px);
+  gap: 28px;
   align-items: start;
 }
 
-/* 鑑賞ステージ */
+/* 鑑賞ステージ（プレビューエリアのみ） */
 .stage-column {
   display: flex;
   flex-direction: column;
   gap: 14px;
+  position: sticky;
+  top: 16px;
 }
 
 .stage-preview {
@@ -534,10 +536,9 @@ body.focus-mode .canvas-3d-btn {
 /* 光・回転鑑賞バー */
 .light-bar {
   display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 8px;
-  flex-wrap: wrap;
+  flex-direction: column;
+  align-items: stretch;
+  gap: 6px;
 }
 
 .light-bar-scroll {
@@ -636,15 +637,26 @@ body.focus-mode .canvas-3d-btn {
 .light-bar-hint {
   font-size: 0.75rem;
   color: var(--text-muted);
-  white-space: nowrap;
+  white-space: normal;
+  line-height: 1.35;
 }
 
 /* 操作ボタン列（3段階の階層：主役・基本・補助） */
 .action-bar {
-  display: flex;
-  flex-wrap: wrap;
+  display: grid;
+  grid-template-columns: minmax(0, 1.08fr) minmax(0, 1.18fr) minmax(0, 0.84fr);
   align-items: center;
   gap: 8px;
+}
+
+.action-bar .btn {
+  padding: 0 10px;
+  font-size: 0.86rem;
+}
+
+.action-bar .save-menu-wrap,
+.action-bar .btn-save-trigger {
+  width: 100%;
 }
 
 .btn {
@@ -751,7 +763,7 @@ body.focus-mode .canvas-3d-btn {
 
 .save-popover {
   position: absolute;
-  bottom: calc(100% + 8px);
+  top: calc(100% + 8px);
   right: 0;
   z-index: 35;
   min-width: 224px;
@@ -1882,6 +1894,10 @@ body.focus-mode .studio-layout {
   max-width: min(82vh, 820px);
 }
 
+body.focus-mode .stage-column {
+  position: static;
+}
+
 body.focus-mode .stage-preview {
   position: relative;
   gap: 8px;
@@ -1935,6 +1951,7 @@ body.focus-mode .focus-dock .save-menu-wrap {
 }
 
 body.focus-mode .focus-dock .save-popover {
+  top: auto;
   left: 50%;
   right: auto;
   bottom: calc(100% + 10px);
@@ -2072,6 +2089,7 @@ body.focus-mode .toast {
   }
 
   body:not(.focus-mode) .light-bar {
+    order: 2;
     gap: 4px 8px;
   }
 
@@ -2106,7 +2124,7 @@ body.focus-mode .toast {
   }
 
   body:not(.focus-mode) .diagram-section {
-    order: 2;
+    order: 3;
     gap: 6px;
   }
 
@@ -2177,7 +2195,7 @@ body.focus-mode .toast {
   }
 
   body:not(.focus-mode) .action-bar {
-    order: 3;
+    order: 4;
     display: grid;
     grid-template-columns: minmax(0, 1.15fr) minmax(0, 1.05fr) minmax(0, 0.82fr);
     gap: 7px;
@@ -2194,11 +2212,11 @@ body.focus-mode .toast {
   }
 
   body:not(.focus-mode) .presets-drawer {
-    order: 4;
+    order: 5;
   }
 
   body:not(.focus-mode) .advanced-drawer {
-    order: 5;
+    order: 6;
   }
 
   body.focus-mode .focus-dock {
