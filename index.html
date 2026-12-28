@@ -4,7 +4,7 @@
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <title>Snow Crystal Atelier｜雪の結晶シミュレーター</title>
-    <link rel="stylesheet" href="./style.css?v=20261228-12" />
+    <link rel="stylesheet" href="./style.css?v=20261228-13" />
   </head>
   <body>
     <div class="app-shell">
@@ -85,6 +85,19 @@
               <p id="diagram-pending-note" class="diagram-pending-note" hidden>
                 成長完了後の変更です。マップをダブルタップするか「新しく育てる」を押すとこの条件で育ちます。
               </p>
+            </div>
+
+            <div class="auto-drift-bar" aria-label="成長に合わせたパラメーター自動変化">
+              <div class="auto-drift-head">
+                <span class="auto-drift-label">自動変化（雲の旅）</span>
+                <span id="auto-drift-status" class="auto-drift-status" hidden>手動優先中</span>
+              </div>
+              <div
+                id="auto-drift-group"
+                class="auto-drift-chips"
+                role="group"
+                aria-label="自動変化モード"
+              ></div>
             </div>
 
             <p class="section-hint diagram-hint">
@@ -205,6 +218,6 @@
       <button id="toast-undo" type="button" class="toast-undo" hidden>元に戻す</button>
     </div>
 
-    <script type="module" src="./src/main.js?v=20261228-12"></script>
+    <script type="module" src="./src/main.js?v=20261228-13"></script>
   </body>
 </html>

@@ -4,7 +4,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
-import { PRESETS } from '../src/presets.js';
+import { PRESETS, AUTO_DRIFT_MODES } from '../src/presets.js';
 import { SnowCrystalSimulation } from '../src/simulation.js';
 import { CrystalGallery, STORAGE_KEY, isSafeThumbnailUrl } from '../src/gallery.js';
 import {
@@ -906,4 +906,144 @@ test('#27 時間上限で完了する六角板でも成長率が90%から100%へ
   assert.ok(lastBeforeDone >= 0.99, `完了直前が99%以上であること (実測: ${lastBeforeDone})`);
   assert.ok(1 - lastBeforeDone <= 0.015, `完了時の飛躍が1.5%以内であること (実測: ${1 - lastBeforeDone})`);
   assert.ok(maxJump < 0.03, `1フレームごとの伸びが急飛躍しないこと (最大: ${maxJump})`);
+});
+
+test('#28 自動変化モード（雲まかせ＆代表3コース）が無操作で条件変化し図鑑リプレイと完全一致する', () => {
+  const activeModes = AUTO_DRIFT_MODES.filter((m) => m.id !== 'off');
+  assert.equal(activeModes.length, 4, '雲まかせ＋代表3コースの計4モードが定義されていること');
+
+  for (const mode of activeModes) {
+    const startPt = mode.waypoints ? mode.waypoints[0] : { temperature: -14.5, humidity: 76 };
+    const sim = new SnowCrystalSimulation(112);
+    sim.reset({
+      temperature: startPt.temperature,
+      humidity: startPt.humidity,
+      seed: 42424,
+      autoDriftMode: mode.id,
+    });
+
+    const plan = sim.getAutoDriftPlan();
+    assert.ok(plan.length >= 20, `${mode.id}: 予定ルートが生成されること`);
+
+    while (!sim.isComplete) {
+      sim.step(16);
+    }
+
+    assert.equal(sim.wasAutoDrifted, true, `${mode.id}: 自動変化が発動すること`);
+    assert.equal(sim.wasModifiedMidGrowth, true, `${mode.id}: 途中変化フラグが立つこと`);
+    assert.ok(
+      sim.conditionHistory.length >= 5 && sim.conditionHistory.length <= 600,
+      `${mode.id}: 条件履歴数が適正範囲内であること (${sim.conditionHistory.length})`
+    );
+    assert.ok(
+      sim.temperature !== sim.initialTemperature || sim.humidity !== sim.initialHumidity,
+      `${mode.id}: 開始時からパラメーターが実際に変化していること`
+    );
+
+    // 図鑑保存→再現（replayQueue）で100%同じ結晶が再現されること
+    const replayed = new SnowCrystalSimulation(112);
+    replayed.reset({
+      temperature: sim.initialTemperature,
+      humidity: sim.initialHumidity,
+      seed: sim.seed,
+      conditionHistory: sim.conditionHistory,
+      autoDriftMode: 'off',
+    });
+    while (!replayed.isComplete) {
+      replayed.step(16);
+    }
+
+    assert.equal(replayed.stepCount, sim.stepCount, `${mode.id}: 再現ステップ数が一致すること`);
+    assert.equal(replayed.frozenCellCount, sim.frozenCellCount, `${mode.id}: 再現凍結セル数が一致すること`);
+    assert.deepEqual(Array.from(replayed.mass), Array.from(sim.mass), `${mode.id}: 再現氷質量が完全一致すること`);
+  }
+});
+
+test('#29 自動変化中の手動操作はその結晶だけ自動変化を一時解除し、再生成で再開する（序盤変更・図鑑再現中も含む）', () => {
+  const sim = new SnowCrystalSimulation(112);
+
+  // 1. 成長序盤（step <= 10）の手動操作でも自動変化が復活せず手動優先になること
+  sim.reset({ temperature: -4.0, humidity: 42, seed: 33333, autoDriftMode: 'plate-to-dendrite' });
+  sim.step(4);
+  sim.setConditions({ temperature: -18.0, humidity: 65 });
+  assert.equal(sim.isAutoDriftSuspended, true);
+  assert.deepEqual(sim.getAutoDriftPlan(), []);
+  sim.step(40);
+  assert.equal(sim.temperature, -18.0);
+  assert.equal(sim.humidity, 65);
+
+  // 2. 成長中盤の手動操作でも以降の自動変化が止まり、次のresetで再開すること
+  sim.reset({ temperature: -14.5, humidity: 76, seed: 55555, autoDriftMode: 'wander' });
+  sim.step(120);
+  assert.equal(sim.wasAutoDrifted, true);
+  sim.setConditions({ temperature: -20.0, humidity: 50 });
+  assert.equal(sim.isAutoDriftSuspended, true);
+  assert.deepEqual(sim.getAutoDriftPlan(), []);
+  sim.step(80);
+  assert.equal(sim.temperature, -20.0);
+  assert.equal(sim.humidity, 50);
+
+  // 再生成で自動変化が再開
+  sim.reset({ temperature: -14.5, humidity: 76, seed: 55556, autoDriftMode: 'wander' });
+  assert.equal(sim.isAutoDriftSuspended, false);
+  assert.ok(sim.getAutoDriftPlan().length >= 20);
+
+  // 3. 成長途中で「雲まかせ」をONにしたらリセットせず現在位置から自動変化が始まること
+  sim.reset({ temperature: -12.0, humidity: 60, seed: 77777, autoDriftMode: 'off' });
+  sim.step(80);
+  const stepBeforeOn = sim.stepCount;
+  sim.setAutoDriftMode('wander');
+  assert.equal(sim.stepCount, stepBeforeOn);
+  assert.ok(sim.getAutoDriftPlan().length >= 20);
+  while (!sim.isComplete) sim.step(16);
+  assert.equal(sim.wasAutoDrifted, true);
+});
+
+test('#30 環境マップの予定ルート点線描画と自動変化UI接続が整っている', () => {
+  const prevDoc = globalThis.document;
+  globalThis.document = {
+    createElementNS: (_ns, tag) => createMockSvgElement(tag),
+  };
+
+  try {
+    const container = createMockSvgElement('div');
+    const diagram = new ConditionDiagram(container, {
+      presets: PRESETS,
+      onChange: () => {},
+      onSelectPreset: () => {},
+    });
+
+    diagram.update({
+      temperature: -4.0,
+      humidity: 42,
+      plannedPath: [
+        { temperature: -4.0, humidity: 42 },
+        { temperature: -14.5, humidity: 82 },
+        { temperature: -15.5, humidity: 92 },
+      ],
+    });
+    const pts = diagram.plannedPath.getAttribute('points');
+    assert.ok(pts && pts.split(' ').length === 3, '予定ルート3点がSVGに描画されること');
+
+    // 保留状態や空配列では予定ルートが消える
+    diagram.update({
+      temperature: -4.0,
+      humidity: 42,
+      isPending: true,
+      plannedPath: [
+        { temperature: -4.0, humidity: 42 },
+        { temperature: -15.5, humidity: 92 },
+      ],
+    });
+    assert.equal(diagram.plannedPath.getAttribute('points'), '');
+
+    const html = fs.readFileSync(path.join(ROOT_DIR, 'index.html'), 'utf8');
+    const mainJs = fs.readFileSync(path.join(ROOT_DIR, 'src/main.js'), 'utf8');
+    assert.match(html, /id="auto-drift-group"/);
+    assert.match(html, /id="auto-drift-status"/);
+    assert.match(mainJs, /selectAutoDriftMode\(/);
+    assert.match(mainJs, /plannedPath:\s*this\.sim\.getAutoDriftPlan\(\)/);
+  } finally {
+    globalThis.document = prevDoc;
+  }
 });

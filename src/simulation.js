@@ -1,3 +1,5 @@
+import { getAutoDriftMode } from './presets.js?v=20261228-13';
+
 const SQRT3_HALF = Math.sqrt(3) / 2;
 const TEMP_MIN = -25;
 const TEMP_MAX = -1;
@@ -63,6 +65,90 @@ function mulberry32(seed) {
     let t = Math.imul(a ^ (a >>> 15), 1 | a);
     t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
     return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
+}
+
+function quantizeTemperature(t) {
+  return clamp(Math.round(t * 2) / 2, TEMP_MIN, TEMP_MAX, DEFAULT_TEMP);
+}
+
+function quantizeHumidity(h) {
+  return clamp(Math.round(h), HUMIDITY_MIN, HUMIDITY_MAX, DEFAULT_HUMIDITY);
+}
+
+export function buildWanderWaypoints(startTemp, startHumidity, seed, startProgress = 0) {
+  const rng = mulberry32((seed ^ 0x9e3779b9) >>> 0);
+  const p0 = clamp(startProgress, 0, 0.96, 0);
+  const span = Math.max(0.04, 1 - p0);
+  const t0 = quantizeTemperature(startTemp);
+  const h0 = quantizeHumidity(startHumidity);
+
+  const waypoints = [{ progress: p0, temperature: t0, humidity: h0 }];
+  const ratios = [0.34, 0.68, 1.0];
+  let prevT = t0;
+  let prevH = h0;
+
+  for (const ratio of ratios) {
+    let nextT = prevT;
+    let nextH = prevH;
+    // 変化が小さすぎて見た目が単調にならないよう、一定以上の移動距離を確保
+    for (let attempt = 0; attempt < 8; attempt++) {
+      const candT = quantizeTemperature(-23.5 + rng() * 21.0);
+      const candH = quantizeHumidity(30 + rng() * 66);
+      nextT = candT;
+      nextH = candH;
+      if (Math.abs(candT - prevT) >= 4.5 || Math.abs(candH - prevH) >= 18) {
+        break;
+      }
+    }
+    waypoints.push({
+      progress: Math.min(1, p0 + span * ratio),
+      temperature: nextT,
+      humidity: nextH,
+    });
+    prevT = nextT;
+    prevH = nextH;
+  }
+
+  return waypoints;
+}
+
+export function sampleAutoDriftPath(waypoints, progress) {
+  if (!Array.isArray(waypoints) || waypoints.length === 0) {
+    return { temperature: DEFAULT_TEMP, humidity: DEFAULT_HUMIDITY };
+  }
+  const p = clamp(progress, 0, 1, 0);
+  if (p <= waypoints[0].progress) {
+    return {
+      temperature: quantizeTemperature(waypoints[0].temperature),
+      humidity: quantizeHumidity(waypoints[0].humidity),
+    };
+  }
+  const last = waypoints[waypoints.length - 1];
+  if (p >= last.progress) {
+    return {
+      temperature: quantizeTemperature(last.temperature),
+      humidity: quantizeHumidity(last.humidity),
+    };
+  }
+
+  for (let i = 0; i < waypoints.length - 1; i++) {
+    const a = waypoints[i];
+    const b = waypoints[i + 1];
+    if (p >= a.progress && p <= b.progress) {
+      const denom = Math.max(1e-6, b.progress - a.progress);
+      const u = clamp((p - a.progress) / denom, 0, 1, 0);
+      const ease = u * u * (3 - 2 * u);
+      return {
+        temperature: quantizeTemperature(a.temperature + (b.temperature - a.temperature) * ease),
+        humidity: quantizeHumidity(a.humidity + (b.humidity - a.humidity) * ease),
+      };
+    }
+  }
+
+  return {
+    temperature: quantizeTemperature(last.temperature),
+    humidity: quantizeHumidity(last.humidity),
   };
 }
 
@@ -215,6 +301,10 @@ export class SnowCrystalSimulation {
     this.frozenCellCount = 1;
     this.isComplete = false;
     this.wasModifiedMidGrowth = false;
+    this.wasAutoDrifted = false;
+    this.autoDriftMode = 'off';
+    this.autoDriftWaypoints = [];
+    this.isAutoDriftSuspended = false;
     this.conditionHistory = [];
     this.replayQueue = [];
     this.replayIndex = 0;
@@ -265,6 +355,8 @@ export class SnowCrystalSimulation {
     seed = this.seed,
     conditionHistory = [],
     lockInitial = false,
+    autoDriftMode = 'off',
+    suspendAutoDrift = false,
   } = {}) {
     this.temperature = clamp(temperature, TEMP_MIN, TEMP_MAX, DEFAULT_TEMP);
     this.humidity = clamp(humidity, HUMIDITY_MIN, HUMIDITY_MAX, DEFAULT_HUMIDITY);
@@ -273,9 +365,19 @@ export class SnowCrystalSimulation {
     this.initialHumidity = this.humidity;
     this.lockInitial = Boolean(lockInitial);
     this.wasModifiedMidGrowth = false;
+    this.wasAutoDrifted = false;
     this.conditionHistory = [];
     this.replayQueue = normalizeConditionHistory(conditionHistory);
     this.replayIndex = 0;
+
+    const mode = getAutoDriftMode(autoDriftMode);
+    this.autoDriftMode = mode.id;
+    this.isAutoDriftSuspended =
+      Boolean(suspendAutoDrift) || (this.replayQueue.length > 0 && mode.id !== 'off');
+    this.autoDriftWaypoints =
+      this.isAutoDriftSuspended || this.replayQueue.length > 0
+        ? []
+        : this.resolveAutoDriftWaypoints(mode, { seed: this.seed, startProgress: 0 });
 
     const rng = mulberry32(this.seed);
     this.wavePhases = [
@@ -327,7 +429,62 @@ export class SnowCrystalSimulation {
     }
   }
 
-  setConditions({ temperature, humidity }, { fromReplay = false } = {}) {
+  resolveAutoDriftWaypoints(mode, { seed, startProgress }) {
+    if (mode.id === 'wander') {
+      return buildWanderWaypoints(this.temperature, this.humidity, seed, startProgress);
+    }
+    if (Array.isArray(mode.waypoints)) {
+      return mode.waypoints.map((w) => ({ ...w }));
+    }
+    return [];
+  }
+
+  hasActiveAutoDrift() {
+    return (
+      this.autoDriftMode !== 'off' &&
+      !this.isAutoDriftSuspended &&
+      this.replayQueue.length === 0 &&
+      this.autoDriftWaypoints.length >= 2
+    );
+  }
+
+  setAutoDriftMode(modeId) {
+    const mode = getAutoDriftMode(modeId);
+    this.autoDriftMode = mode.id;
+    if (mode.id === 'off') {
+      this.isAutoDriftSuspended = false;
+      this.autoDriftWaypoints = [];
+      return;
+    }
+    if (this.replayQueue.length > 0 || this.isComplete) {
+      this.isAutoDriftSuspended = this.replayQueue.length > 0;
+      this.autoDriftWaypoints = [];
+      return;
+    }
+    this.isAutoDriftSuspended = false;
+    const derivedSeed = (this.seed ^ Math.imul(this.stepCount + 1, 2654435761)) >>> 0;
+    this.autoDriftWaypoints = this.resolveAutoDriftWaypoints(mode, {
+      seed: derivedSeed,
+      startProgress: this.getProgress(),
+    });
+  }
+
+  getAutoDriftPlan(samples = 24) {
+    if (!this.hasActiveAutoDrift()) {
+      return [];
+    }
+    const startP = this.autoDriftWaypoints[0].progress;
+    const endP = this.autoDriftWaypoints[this.autoDriftWaypoints.length - 1].progress;
+    const count = Math.max(2, Math.floor(samples));
+    const plan = [];
+    for (let i = 0; i <= count; i++) {
+      const p = startP + ((endP - startP) * i) / count;
+      plan.push(sampleAutoDriftPath(this.autoDriftWaypoints, p));
+    }
+    return plan;
+  }
+
+  setConditions({ temperature, humidity }, { fromReplay = false, fromAutoDrift = false } = {}) {
     if (this.isComplete) return;
 
     let changed = false;
@@ -348,16 +505,21 @@ export class SnowCrystalSimulation {
     }
     if (!changed) return;
 
-    if (!fromReplay) {
-      // ユーザーが手動変更した場合は自動リプレイ予定を解除
+    if (!fromReplay && !fromAutoDrift) {
+      // ユーザーが手動変更した場合は自動リプレイ予定と今回の自動変化を解除
       this.replayQueue = [];
       this.replayIndex = 0;
+      if (this.autoDriftMode !== 'off') {
+        this.isAutoDriftSuspended = true;
+        this.autoDriftWaypoints = [];
+      }
     }
 
     if (
       !this.lockInitial &&
       this.stepCount <= EARLY_CHANGE_STEP_LIMIT &&
       !fromReplay &&
+      !fromAutoDrift &&
       this.conditionHistory.length === 0
     ) {
       // 初期条件変更時は同じシードで水蒸気場ごと初期化し、図鑑再現との一致を保つ
@@ -365,11 +527,16 @@ export class SnowCrystalSimulation {
         temperature: this.temperature,
         humidity: this.humidity,
         seed: this.seed,
+        autoDriftMode: this.autoDriftMode,
+        suspendAutoDrift: this.isAutoDriftSuspended,
       });
       return;
     }
 
     this.wasModifiedMidGrowth = true;
+    if (fromAutoDrift) {
+      this.wasAutoDrifted = true;
+    }
     const entry = {
       step: this.stepCount,
       temperature: this.temperature,
@@ -380,6 +547,16 @@ export class SnowCrystalSimulation {
       this.conditionHistory[this.conditionHistory.length - 1] = entry;
     } else {
       this.conditionHistory.push(entry);
+    }
+  }
+
+  applyAutoDrift() {
+    if (!this.hasActiveAutoDrift()) {
+      return;
+    }
+    const target = sampleAutoDriftPath(this.autoDriftWaypoints, this.getProgress());
+    if (target.temperature !== this.temperature || target.humidity !== this.humidity) {
+      this.setConditions(target, { fromAutoDrift: true });
     }
   }
 
@@ -434,6 +611,7 @@ export class SnowCrystalSimulation {
 
   stepOnce() {
     this.applyPendingReplays();
+    this.applyAutoDrift();
     this.syncFarFieldVaporIfChanged();
 
     const n = this.cellCount;

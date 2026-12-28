@@ -324,6 +324,11 @@ export class ConditionDiagram {
       class: 'diagram-trail-layer',
       'clip-path': 'url(#diagram-plot-clip)',
     });
+    this.plannedPath = createSvgEl('polyline', {
+      class: 'diagram-planned-line',
+      fill: 'none',
+      points: '',
+    });
     this.trailPath = createSvgEl('polyline', {
       class: 'diagram-trail-line',
       fill: 'none',
@@ -336,6 +341,7 @@ export class ConditionDiagram {
       cy: 0,
       visibility: 'hidden',
     });
+    trailGroup.appendChild(this.plannedPath);
     trailGroup.appendChild(this.trailPath);
     trailGroup.appendChild(this.trailStart);
     return trailGroup;
@@ -640,6 +646,7 @@ export class ConditionDiagram {
     initialTemperature = temperature,
     initialHumidity = humidity,
     conditionHistory = [],
+    plannedPath = [],
   }) {
     this.currentTemp = clamp(temperature, DIAGRAM_TEMP_MIN, DIAGRAM_TEMP_MAX, -14.5);
     this.currentHumidity = clamp(humidity, DIAGRAM_HUMIDITY_MIN, DIAGRAM_HUMIDITY_MAX, 76);
@@ -674,6 +681,16 @@ export class ConditionDiagram {
       const active = !isPending && id === activePresetId;
       node.classList.toggle('is-active', active);
       node.setAttribute('aria-pressed', active ? 'true' : 'false');
+    }
+
+    if (Array.isArray(plannedPath) && plannedPath.length >= 2 && !isPending) {
+      const planPts = plannedPath.map((entry) => {
+        const ep = conditionToDiagramPoint(entry.temperature, entry.humidity);
+        return `${ep.x.toFixed(1)},${ep.y.toFixed(1)}`;
+      });
+      this.plannedPath.setAttribute('points', planPts.join(' '));
+    } else {
+      this.plannedPath.setAttribute('points', '');
     }
 
     if (Array.isArray(conditionHistory) && conditionHistory.length > 0 && !isPending) {
