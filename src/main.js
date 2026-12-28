@@ -10,17 +10,17 @@ import {
   describeHumidity,
   createRandomSeed,
   createRandomCondition,
-} from './presets.js?v=20261228-29';
-import { SnowCrystalSimulation } from './simulation.js?v=20261228-29';
-import { SnowCrystalRenderer, MAX_LIGHT_ELEVATION } from './renderer.js?v=20261228-29';
+} from './presets.js?v=20261228-30';
+import { SnowCrystalSimulation } from './simulation.js?v=20261228-30';
+import { SnowCrystalRenderer, MAX_LIGHT_ELEVATION } from './renderer.js?v=20261228-30';
 import {
   SnowCrystalRenderer3D,
   DEFAULT_3D_POSE,
   quatFromEuler,
   isWebGLSupported,
-} from './renderer3d.js?v=20261228-29';
-import { CrystalGallery, STORAGE_KEY, isSafeThumbnailUrl } from './gallery.js?v=20261228-29';
-import { ConditionDiagram } from './diagram.js?v=20261228-29';
+} from './renderer3d.js?v=20261228-30';
+import { CrystalGallery, STORAGE_KEY, isSafeThumbnailUrl } from './gallery.js?v=20261228-30';
+import { ConditionDiagram } from './diagram.js?v=20261228-30';
 import {
   STAMP_STORAGE_KEY,
   STAMP_CATALOG,
@@ -29,7 +29,7 @@ import {
   classifyPresetByCondition,
   classifyCrystalStamp,
   StampBook,
-} from './stamps.js?v=20261228-29';
+} from './stamps.js?v=20261228-30';
 
 const DEFAULT_3D_QUAT = quatFromEuler(
   DEFAULT_3D_POSE.rotX,
@@ -43,6 +43,20 @@ const SPEED_STEPS = {
   fast: 28,
 };
 
+const SPEED_LABELS = {
+  slow: 'ゆっくり',
+  normal: '標準',
+  fast: 'はやい',
+};
+
+const PLAY_BUTTON_ICONS = {
+  pause:
+    '<rect x="4" y="3" width="2.8" height="10" rx="0.8" /><rect x="9.2" y="3" width="2.8" height="10" rx="0.8" />',
+  play: '<path d="M4.5 3.2 12.8 8 4.5 12.8V3.2Z" />',
+  replay:
+    '<path d="M13 8a5 5 0 1 1-1.4-3.5L13 6M13 2.5V6H9.5" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" />',
+};
+
 const DOUBLE_TAP_WINDOW_MS = 360;
 const DOUBLE_TAP_MAX_DIST = 28;
 const TILT_FALLBACK_TIMEOUT_MS = 1800;
@@ -52,8 +66,8 @@ const WEBGL_UNAVAILABLE_MSG =
   'お使いのブラウザでは3D立体表示に対応していないため、2D表示のままお楽しみいただけます';
 const WEBGL_LOST_MSG =
   '省電力などの影響で3D表示が中断されたため、2D表示へ戻しました';
-const HINT_TEXT_2D = 'なぞって光・回転 · ダブルタップで0°に戻す';
-const HINT_TEXT_3D = 'なぞって360°回転 · ダブルタップで基準角度に戻す';
+const HINT_TEXT_2D = 'なぞって光・回転 · ダブルタップで戻す';
+const HINT_TEXT_3D = 'なぞって360°回転 · ダブルタップで戻す';
 const ARIA_LABEL_2D =
   'リアルタイムに成長する雪の結晶（なぞって光と角度を操作、ダブルタップで戻す）';
 const ARIA_LABEL_3D =
@@ -93,8 +107,8 @@ const TILT_CONFIG = {
 };
 
 const SLIDESHOW_CONFIG = {
-  dwellMs: 4500,
-  resumeDwellMs: 2500,
+  dwellMs: 10000,
+  resumeDwellMs: 5000,
   fadeMs: 350,
 };
 
@@ -301,6 +315,25 @@ function createStampIconSvg(stampId) {
   return svg;
 }
 
+function setButtonLabel(btn, text) {
+  if (!btn) return;
+  const labelEl = btn.querySelector('.btn-label');
+  if (labelEl) {
+    labelEl.textContent = text;
+  } else {
+    btn.textContent = text;
+  }
+}
+
+function setPlayButtonState(btn, iconKey, label) {
+  if (!btn) return;
+  setButtonLabel(btn, label);
+  const iconEl = btn.querySelector('.btn-icon');
+  if (iconEl && PLAY_BUTTON_ICONS[iconKey]) {
+    iconEl.innerHTML = PLAY_BUTTON_ICONS[iconKey];
+  }
+}
+
 function syncRightScrollCue(wrapEl, scrollEl) {
   if (!wrapEl || !scrollEl) return;
   const hasMoreRight = scrollEl.scrollWidth - scrollEl.clientWidth - scrollEl.scrollLeft > 4;
@@ -354,6 +387,7 @@ class SnowCrystalApp {
     this.slideshowFadeTimer = null;
     this.slideshowStepIndex = 0;
     this.slideshowCourses = [...COURSE_DRIFT_MODES].sort(() => Math.random() - 0.5);
+    this.openSaveMenuKey = null;
 
     this.bindElements();
     this.diagram = new ConditionDiagram(this.els.diagramContainer, {
@@ -369,6 +403,7 @@ class SnowCrystalApp {
     this.applyPreset(PRESETS[0], false);
     this.bindEvents();
     this.updateLightControlsUI();
+    this.updateDrawerSummaries();
     this.renderStamps();
     this.renderGallery();
     this.resizeCanvas();
@@ -410,11 +445,17 @@ class SnowCrystalApp {
       conditionReadout: document.getElementById('condition-readout'),
       playToggleBtn: document.getElementById('btn-play-toggle'),
       resetBtn: document.getElementById('btn-reset'),
+      saveMenuBtn: document.getElementById('btn-save-menu'),
+      savePopover: document.getElementById('save-popover'),
       saveGalleryBtn: document.getElementById('btn-save-gallery'),
       exportPngBtn: document.getElementById('btn-export-png'),
       focusModeBtn: document.getElementById('btn-focus-mode'),
       focusPlayBtn: document.getElementById('focus-btn-play'),
       focusResetBtn: document.getElementById('focus-btn-reset'),
+      focus3DBtn: document.getElementById('focus-btn-3d'),
+      focusSlideshowBtn: document.getElementById('focus-btn-slideshow'),
+      focusSaveMenuBtn: document.getElementById('focus-btn-save-menu'),
+      focusSavePopover: document.getElementById('focus-save-popover'),
       focusSaveBtn: document.getElementById('focus-btn-save'),
       focusPngBtn: document.getElementById('focus-btn-png'),
       focusExitBtn: document.getElementById('focus-btn-exit'),
@@ -424,9 +465,13 @@ class SnowCrystalApp {
       toggle3DBtn: document.getElementById('btn-toggle-3d'),
       slideshowBtn: document.getElementById('btn-slideshow'),
       autoSpinBtn: document.getElementById('btn-auto-spin'),
+      tiltSettingRow: document.getElementById('tilt-setting-row'),
       tiltSensorBtn: document.getElementById('btn-tilt-sensor'),
       resetPoseBtn: document.getElementById('btn-reset-pose'),
       lightBarHint: document.getElementById('light-bar-hint'),
+      presetsDrawer: document.getElementById('panel-presets'),
+      presetDrawerSummary: document.getElementById('preset-drawer-summary'),
+      advancedDrawerSummary: document.getElementById('advanced-drawer-summary'),
       presetList: document.getElementById('preset-list'),
       presetDescription: document.getElementById('preset-description'),
       randomBtn: document.getElementById('btn-random'),
@@ -520,41 +565,52 @@ class SnowCrystalApp {
     this.els.resetBtn.addEventListener('click', () => this.resetCrystal(true));
     this.els.focusResetBtn.addEventListener('click', () => this.resetCrystal(true));
 
-    this.els.saveGalleryBtn.addEventListener('click', () => this.saveToGallery());
-    if (this.els.focusSaveBtn) {
-      this.els.focusSaveBtn.addEventListener('click', () => this.saveToGallery());
-    }
+    const onSaveGallery = () => {
+      this.closeSaveMenus();
+      this.saveToGallery();
+    };
+    const onExportPng = () => {
+      this.closeSaveMenus();
+      this.exportPng();
+    };
+    this.els.saveMenuBtn?.addEventListener('click', () => this.toggleSaveMenu('main'));
+    this.els.focusSaveMenuBtn?.addEventListener('click', () => this.toggleSaveMenu('focus'));
+    this.els.saveGalleryBtn.addEventListener('click', onSaveGallery);
+    this.els.focusSaveBtn?.addEventListener('click', onSaveGallery);
     if (this.els.emptySaveBtn) {
       this.els.emptySaveBtn.addEventListener('click', () => this.saveToGallery());
     }
-    if (this.els.jumpStampsBtn) {
-      this.els.jumpStampsBtn.addEventListener('click', () => {
-        this.els.stampSection?.scrollIntoView({ behavior: 'smooth', block: 'start' });
-      });
-    }
-    if (this.els.jumpGalleryBtn) {
-      this.els.jumpGalleryBtn.addEventListener('click', () => {
-        this.els.gallerySection?.scrollIntoView({ behavior: 'smooth', block: 'start' });
-      });
-    }
-    this.els.exportPngBtn.addEventListener('click', () => this.exportPng());
-    this.els.focusPngBtn.addEventListener('click', () => this.exportPng());
+    this.els.jumpStampsBtn?.addEventListener('click', () => {
+      this.els.stampSection?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    });
+    this.els.jumpGalleryBtn?.addEventListener('click', () => {
+      this.els.gallerySection?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    });
+    this.els.exportPngBtn.addEventListener('click', onExportPng);
+    this.els.focusPngBtn?.addEventListener('click', onExportPng);
 
     this.els.focusModeBtn.addEventListener('click', () => this.setFocusMode(true));
     this.els.focusExitBtn.addEventListener('click', () => this.setFocusMode(false));
 
-    if (this.els.toggle3DBtn) {
-      this.els.toggle3DBtn.addEventListener('click', () => this.toggle3DMode());
-    }
-    if (this.els.slideshowBtn) {
-      this.els.slideshowBtn.addEventListener('click', () => this.toggleSlideshow());
-    }
-    if (this.els.autoSpinBtn) {
-      this.els.autoSpinBtn.addEventListener('click', () => this.toggleAutoSpin());
+    this.els.toggle3DBtn?.addEventListener('click', () => this.toggle3DMode());
+    this.els.focus3DBtn?.addEventListener('click', () => this.toggle3DMode());
+    this.els.slideshowBtn?.addEventListener('click', () => this.toggleSlideshow());
+    this.els.focusSlideshowBtn?.addEventListener('click', () => this.toggleSlideshow());
+    this.els.autoSpinBtn?.addEventListener('click', () => this.toggleAutoSpin());
+    const tiltSupported = isTiltSensorSupported();
+    if (this.els.tiltSettingRow) {
+      this.els.tiltSettingRow.hidden = !tiltSupported;
     }
     if (this.els.tiltSensorBtn) {
-      this.els.tiltSensorBtn.hidden = !isTiltSensorSupported();
+      this.els.tiltSensorBtn.hidden = !tiltSupported;
       this.els.tiltSensorBtn.addEventListener('click', () => this.toggleTiltSensor());
+    }
+    if (this.els.presetsDrawer) {
+      this.els.presetsDrawer.addEventListener('toggle', () => {
+        if (this.els.presetsDrawer.open) {
+          this.updateDriftScrollCue();
+        }
+      });
     }
     if (this.els.resetPoseBtn) {
       this.els.resetPoseBtn.addEventListener('click', () => {
@@ -587,8 +643,11 @@ class SnowCrystalApp {
       this.els.stageTriviaCloseBtn.addEventListener('click', () => this.closeStageTrivia());
     }
     document.addEventListener('pointerdown', (e) => {
-      if (!this.isStageTriviaOpen) return;
       const target = e.target;
+      if (this.openSaveMenuKey !== null && !this.isInsideSaveMenu(target)) {
+        this.closeSaveMenus();
+      }
+      if (!this.isStageTriviaOpen) return;
       if (this.els.stageTriviaCard?.contains(target) || this.els.crystalNameBadge?.contains(target)) {
         return;
       }
@@ -623,6 +682,7 @@ class SnowCrystalApp {
       btn.addEventListener('click', () => {
         this.speedKey = btn.dataset.speed;
         syncToggleGroup(this.els.speedButtons, this.speedKey, 'speed');
+        this.updateDrawerSummaries();
       });
     }
 
@@ -711,7 +771,9 @@ class SnowCrystalApp {
         this.setFocusMode(!this.isFocusMode);
       } else if (e.key === 'Escape') {
         if (e.repeat) return;
-        if (this.isStageTriviaOpen) {
+        if (this.openSaveMenuKey !== null) {
+          this.closeSaveMenus();
+        } else if (this.isStageTriviaOpen) {
           this.closeStageTrivia();
         } else if (this.isFocusMode) {
           this.setFocusMode(false);
@@ -1014,7 +1076,7 @@ class SnowCrystalApp {
     if (this.sim.isComplete) {
       if (this.isSlideshowActive) {
         this.stopSlideshow(false);
-        this.showToast('ここで止めました（自動鑑賞オフ）');
+        this.showToast('ここで止めました（おまかせ再生オフ）');
         return;
       }
       this.resetCrystal(true);
@@ -1027,7 +1089,7 @@ class SnowCrystalApp {
         this.stopLoop();
       }
       this.updateStatusUI();
-      this.showToast('一時停止しました（自動鑑賞オフ）');
+      this.showToast('一時停止しました（おまかせ再生オフ）');
       return;
     }
     this.isPlaying = !this.isPlaying;
@@ -1492,7 +1554,7 @@ class SnowCrystalApp {
     this.updateLightControlsUI();
     this.updateStatusUI();
     if (notify) {
-      this.showToast('自動鑑賞を止めました');
+      this.showToast('おまかせ再生を止めました');
     }
     return true;
   }
@@ -1506,7 +1568,7 @@ class SnowCrystalApp {
 
     this.isSlideshowActive = true;
     this.updateLightControlsUI();
-    this.showToast('自動鑑賞をオンにしました（エンドレスで結晶を巡ります）');
+    this.showToast('おまかせ再生をオンにしました（エンドレスで結晶を巡ります）');
 
     if (this.sim.isComplete) {
       this.updateStatusUI();
@@ -1585,7 +1647,9 @@ class SnowCrystalApp {
 
   updateLightControlsUI() {
     syncToggleButton(this.els.toggle3DBtn, this.is3DMode);
+    syncToggleButton(this.els.focus3DBtn, this.is3DMode);
     syncToggleButton(this.els.slideshowBtn, this.isSlideshowActive);
+    syncToggleButton(this.els.focusSlideshowBtn, this.isSlideshowActive);
     syncToggleButton(this.els.autoSpinBtn, this.isAutoSpinning);
     syncToggleButton(this.els.tiltSensorBtn, this.isTiltEnabled);
     if (this.canvas) {
@@ -1597,6 +1661,58 @@ class SnowCrystalApp {
     }
     this.updateResetPoseButton();
     this.updateLightScrollCue();
+  }
+
+  getSaveMenuPairs() {
+    return [
+      { key: 'main', trigger: this.els.saveMenuBtn, popover: this.els.savePopover },
+      { key: 'focus', trigger: this.els.focusSaveMenuBtn, popover: this.els.focusSavePopover },
+    ];
+  }
+
+  isInsideSaveMenu(target) {
+    return this.getSaveMenuPairs().some(
+      ({ trigger, popover }) => popover?.contains(target) || trigger?.contains(target)
+    );
+  }
+
+  closeSaveMenus() {
+    this.openSaveMenuKey = null;
+    for (const { trigger, popover } of this.getSaveMenuPairs()) {
+      if (popover) popover.hidden = true;
+      if (trigger) trigger.setAttribute('aria-expanded', 'false');
+    }
+  }
+
+  toggleSaveMenu(key) {
+    if (this.isExporting) return;
+    const willOpen = this.openSaveMenuKey !== key;
+    this.closeSaveMenus();
+    if (!willOpen) return;
+    const pair = this.getSaveMenuPairs().find((item) => item.key === key);
+    if (!pair) return;
+    this.openSaveMenuKey = key;
+    if (pair.popover) pair.popover.hidden = false;
+    if (pair.trigger) pair.trigger.setAttribute('aria-expanded', 'true');
+  }
+
+  updateDrawerSummaries() {
+    if (this.els.presetDrawerSummary) {
+      const matched = PRESETS.find((p) => p.id === this.activePresetId);
+      let presetLabel = 'カスタム';
+      if (matched) {
+        presetLabel = matched.name;
+      } else if (this.activePresetId === 'random') {
+        presetLabel = '一期一会';
+      }
+      const driftLabel = getAutoDriftMode(this.autoDriftMode).label;
+      this.els.presetDrawerSummary.textContent = `${presetLabel} · ${driftLabel}`;
+    }
+    if (this.els.advancedDrawerSummary) {
+      const speedLabel = SPEED_LABELS[this.speedKey] || SPEED_LABELS.normal;
+      const theme = BACKDROP_THEMES.find((t) => t.id === this.activeThemeId) || BACKDROP_THEMES[0];
+      this.els.advancedDrawerSummary.textContent = `${speedLabel} · ${theme.label}`;
+    }
   }
 
   cancelPoseRender() {
@@ -1635,11 +1751,13 @@ class SnowCrystalApp {
       themeId,
       'themeId'
     );
+    this.updateDrawerSummaries();
     this.renderer.render(this.sim);
   }
 
   setFocusMode(enabled) {
     this.isFocusMode = enabled;
+    this.closeSaveMenus();
     this.cancelCanvasDrag();
     if (enabled && this.diagram) {
       this.diagram.cancelDrag();
@@ -1698,6 +1816,7 @@ class SnowCrystalApp {
       this.els.autoDriftDesc.hidden = false;
       this.els.autoDriftDesc.textContent = mode.description;
     }
+    this.updateDrawerSummaries();
     const statusBtn = this.els.autoDriftStatus;
     if (!statusBtn) return;
     if (this.sim.replayQueue.length > 0 && !this.sim.isComplete) {
@@ -1736,6 +1855,7 @@ class SnowCrystalApp {
       this.els.presetDescription.hidden = !matched;
       if (matched) this.els.presetDescription.textContent = matched.description;
     }
+    this.updateDrawerSummaries();
   }
 
   updateStatusUI() {
@@ -1743,16 +1863,19 @@ class SnowCrystalApp {
     const pct = Math.round(progress * 100);
     let dotState = 'growing';
     let playLabel = '一時停止';
+    let playIconKey = 'pause';
     let statusSummary = `成長中 · ${pct}%`;
 
     if (this.sim.isComplete) {
       dotState = 'complete';
       statusSummary = this.isSlideshowActive ? '成長完了 · まもなく次へ' : `成長完了 · ${pct}%`;
       playLabel = this.isSlideshowActive ? '一時停止' : 'もう一度育てる';
+      playIconKey = this.isSlideshowActive ? 'pause' : 'replay';
     } else if (!this.isPlaying) {
       dotState = 'paused';
       statusSummary = `一時停止中 · ${pct}%`;
       playLabel = '再生';
+      playIconKey = 'play';
     }
 
     this.els.statusDot.dataset.state = dotState;
@@ -1768,8 +1891,12 @@ class SnowCrystalApp {
     }
     this.els.conditionReadout.textContent = `${this.sim.temperature.toFixed(1)}℃ / 水蒸気 ${this.sim.humidity}%`;
 
-    this.els.playToggleBtn.textContent = playLabel;
-    this.els.focusPlayBtn.textContent = playLabel;
+    setPlayButtonState(this.els.playToggleBtn, playIconKey, playLabel);
+    setPlayButtonState(
+      this.els.focusPlayBtn,
+      playIconKey,
+      playLabel === 'もう一度育てる' ? 'もう一度' : playLabel
+    );
     this.syncStageTrivia();
   }
 
@@ -2026,6 +2153,7 @@ class SnowCrystalApp {
   exportPng() {
     if (this.isExporting) return;
     this.isExporting = true;
+    this.closeSaveMenus();
     this.cancelCanvasDrag();
     this.cancelPoseRender();
     this.clearSlideshowTimers();
@@ -2042,12 +2170,21 @@ class SnowCrystalApp {
     this.lastSpinTime = null;
 
     const exportButtons = [this.els.exportPngBtn, this.els.focusPngBtn];
+    const saveTriggers = [this.els.saveMenuBtn, this.els.focusSaveMenuBtn];
     for (const btn of exportButtons) {
-      btn.disabled = true;
-      btn.textContent = '書き出し中…';
+      if (btn) btn.disabled = true;
+    }
+    for (const btn of saveTriggers) {
+      if (btn) {
+        btn.disabled = true;
+        setButtonLabel(btn, '書き出し中…');
+      }
     }
     if (this.els.toggle3DBtn) {
       this.els.toggle3DBtn.disabled = true;
+    }
+    if (this.els.focus3DBtn) {
+      this.els.focus3DBtn.disabled = true;
     }
     if (this.els.resetPoseBtn) {
       this.els.resetPoseBtn.disabled = true;
@@ -2101,11 +2238,19 @@ class SnowCrystalApp {
         }
         this.isExporting = false;
         for (const btn of exportButtons) {
-          btn.disabled = false;
-          btn.textContent = 'PNG保存';
+          if (btn) btn.disabled = false;
+        }
+        for (const btn of saveTriggers) {
+          if (btn) {
+            btn.disabled = false;
+            setButtonLabel(btn, '保存');
+          }
         }
         if (this.els.toggle3DBtn) {
           this.els.toggle3DBtn.disabled = false;
+        }
+        if (this.els.focus3DBtn) {
+          this.els.focus3DBtn.disabled = false;
         }
         if (this.els.resetPoseBtn) {
           this.els.resetPoseBtn.disabled = false;

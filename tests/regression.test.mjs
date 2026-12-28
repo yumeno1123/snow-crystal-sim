@@ -82,15 +82,15 @@ test('#1 横長画面・低画面高でも結晶フレームが正方形と収�
   assert.match(css, /\.canvas-frame\s*\{[^}]*width:\s*min\(100%,\s*70vh\)/s);
   assert.match(
     css,
-    /body\.focus-mode\s+\.canvas-frame\s*\{[^}]*width:\s*min\(100%,\s*80vh,\s*calc\(100vh - 156px\)\)/s
+    /body\.focus-mode\s+\.canvas-frame\s*\{[^}]*width:\s*min\(100%,\s*82vh,\s*calc\(100vh - 142px\)\)/s
   );
   assert.match(
     css,
-    /body\.focus-mode\s+\.canvas-frame\s*\{[^}]*width:\s*min\(100%,\s*80vh,\s*calc\(100dvh - 156px\)\)/s
+    /body\.focus-mode\s+\.canvas-frame\s*\{[^}]*width:\s*min\(100%,\s*82vh,\s*calc\(100dvh - 142px\)\)/s
   );
   assert.match(
     css,
-    /@media\s*\(max-width:\s*560px\)\s*\{[^}]*body\.focus-mode\s+\.canvas-frame\s*\{[^}]*calc\(100dvh - 204px\)/s
+    /@media\s*\(max-width:\s*560px\)\s*\{[^}]*body\.focus-mode\s+\.canvas-frame\s*\{[^}]*calc\(100dvh - 184px\)/s
   );
 });
 
@@ -317,8 +317,8 @@ test('#11 スマホ鑑賞モードの操作バー・通知が幅50%に潰れず�
   const css = fs.readFileSync(path.join(ROOT_DIR, 'style.css'), 'utf8');
   assert.match(css, /body\.focus-mode\s+\.focus-dock\s*\{[^}]*width:\s*max-content;/s);
   assert.match(css, /\.toast\s*\{[^}]*width:\s*max-content;/s);
-  assert.match(css, /@media\s*\(max-width:\s*860px\)[\s\S]*body\.focus-mode\s+\.app-shell\s*\{[^}]*padding-bottom:\s*148px;/);
-  assert.match(css, /@media\s*\(max-width:\s*860px\)[\s\S]*body\.focus-mode\s+\.toast\s*\{[^}]*bottom:\s*140px;/);
+  assert.match(css, /@media\s*\(max-width:\s*860px\)[\s\S]*body\.focus-mode\s+\.app-shell\s*\{[^}]*padding-bottom:\s*132px;/);
+  assert.match(css, /@media\s*\(max-width:\s*860px\)[\s\S]*body\.focus-mode\s+\.toast\s*\{[^}]*bottom:\s*124px;/);
 });
 
 test('#12 成長完了後のsetConditionsで完成済み結晶の状態・履歴が汚染されない', () => {
@@ -504,8 +504,8 @@ test('#19 スマホ表示で結晶プレビューと環境マップが隣接配�
   const html = fs.readFileSync(path.join(ROOT_DIR, 'index.html'), 'utf8');
   assert.match(html, /class="stage-preview"/);
   assert.match(html, /class="control-section diagram-section"/);
-  assert.match(html, /class="control-section sliders-section"/);
-  assert.match(html, /class="control-section theme-section"/);
+  assert.match(html, /id="panel-presets"[^>]*class="settings-drawer presets-drawer"/);
+  assert.match(html, /id="panel-advanced"[^>]*class="settings-drawer advanced-drawer"/);
   // 背景色選択はヘッダー内ではなく代表プリセットの下にあること
   const headerBlock = html.slice(html.indexOf('<header'), html.indexOf('</header>'));
   assert.equal(headerBlock.includes('id="theme-group"'), false);
@@ -527,9 +527,8 @@ test('#19 スマホ表示で結晶プレビューと環境マップが隣接配�
   assert.match(css, /body:not\(\.focus-mode\)\s+\.stage-preview\s*\{[^}]*order:\s*1;/);
   assert.match(css, /body:not\(\.focus-mode\)\s+\.diagram-section\s*\{[^}]*order:\s*2;/);
   assert.match(css, /body:not\(\.focus-mode\)\s+\.action-bar\s*\{[^}]*order:\s*3;/);
-  assert.match(css, /body:not\(\.focus-mode\)\s+\.presets-divider\s*\{[^}]*order:\s*5;/);
-  assert.match(css, /body:not\(\.focus-mode\)\s+\.theme-divider\s*\{[^}]*order:\s*7;/);
-  assert.match(css, /body:not\(\.focus-mode\)\s+\.theme-section\s*\{[^}]*order:\s*8;/);
+  assert.match(css, /body:not\(\.focus-mode\)\s+\.presets-drawer\s*\{[^}]*order:\s*4;/);
+  assert.match(css, /body:not\(\.focus-mode\)\s+\.advanced-drawer\s*\{[^}]*order:\s*5;/);
   assert.match(css, /body:not\(\.focus-mode\)\s+\.canvas-frame\s*\{[^}]*max-height:\s*42svh;/);
 });
 
@@ -1084,8 +1083,8 @@ test('#31 UI/UX改善（当たり判定拡大・鑑賞保存・結晶名・折�
   assert.match(mainJs, /focusSaveBtn:/);
   assert.match(mainJs, /crystalNameBadge:/);
 
-  // #5 微調整スライダーの開閉式とプリセット解説表示
-  assert.match(html, /<details class="fine-tune-details">/);
+  // #5 詳細設定の開閉式ドロワーとプリセット解説表示
+  assert.match(html, /<details id="panel-advanced" class="settings-drawer advanced-drawer">/);
   assert.match(html, /id="fine-tune-summary-val"/);
   assert.match(html, /id="preset-description"/);
 
@@ -1357,8 +1356,8 @@ test('#35 「一期一会（おまかせ）」と「成長中の自動変化（�
   assert.doesNotMatch(mainJs, /randomBtn\.classList\.toggle\('is-active'/);
   assert.doesNotMatch(css, /\.btn-inline\.is-active/);
 
-  // 2. 自動変化バーのラベルと1行説明が明確に分離され、常時表示されること
-  assert.match(html, /成長中の自動変化（雲の旅）/);
+  // 2. 成長コース（雲の旅）のラベルと1行説明が明確に分離され、常時表示されること
+  assert.match(html, /成長コース（雲の旅）/);
   assert.match(html, /<p id="auto-drift-desc" class="auto-drift-desc">[^<]+<\/p>/);
   assert.equal(getAutoDriftMode('off').label, '固定');
   assert.equal(getAutoDriftMode('wander').label, 'ランダム移動');
@@ -1481,7 +1480,7 @@ test('#36 光・回転鑑賞（背景固定の鋭利な回転・光ベクトル�
   assert.match(html, /id="btn-tilt-sensor"[\s\S]*?hidden/);
   assert.match(css, /#crystal-canvas\s*\{[^}]*touch-action:\s*pan-y;/s);
   assert.match(css, /body\.focus-mode\s+#crystal-canvas\s*\{[^}]*touch-action:\s*none;/s);
-  assert.match(css, /body\.focus-mode\s+\.light-bar\s*\{[^}]*position:\s*absolute;/s);
+  assert.match(css, /body\.focus-mode\s+\.light-bar\s*\{[^}]*display:\s*none;/s);
   assert.match(mainJs, /function isTiltSensorSupported\(\)/);
   assert.match(mainJs, /const exportPose = this\.renderer\.getViewPose\(\);/);
   assert.match(mainJs, /exportHighResPngBlob\(this\.sim,\s*1400,\s*exportPose\)/);
@@ -1509,19 +1508,20 @@ test('#37 自動鑑賞（エンドレス雪結晶スライドショー）の巡�
   const css = fs.readFileSync(path.join(ROOT_DIR, 'style.css'), 'utf8');
   const mainJs = fs.readFileSync(path.join(ROOT_DIR, 'src/main.js'), 'utf8');
 
-  assert.match(html, /class="light-bar-actions"[\s\S]*?id="btn-slideshow"[\s\S]*?自動鑑賞/);
+  assert.match(html, /class="light-bar-actions"[\s\S]*?id="btn-slideshow"[\s\S]*?おまかせ再生/);
   assert.match(css, /#crystal-canvas\.is-fading\s*\{[^}]*opacity:\s*0;/s);
   assert.match(
     css,
     /@media\s*\(prefers-reduced-motion:\s*reduce\)\s*\{[^}]*#crystal-canvas\s*\{[^}]*transition:\s*none;/s
   );
-  assert.match(css, /body\.focus-mode\s+\.light-bar\s*\{[^}]*width:\s*max-content;/s);
+  assert.match(css, /body\.focus-mode\s+\.focus-dock\s*\{[^}]*width:\s*max-content;/s);
   assert.match(
     css,
     /@media\s*\(max-width:\s*860px\)\s*\{[\s\S]*?\n\s*\.light-chip\s*\{[^}]*min-height:\s*32px;/
   );
 
-  // 3. 状態連携・例外処理（完成余韻中の停止・なぞり一時停止・タブ非表示・PNG保存後再開・背景なじみ）
+  // 3. 状態連携・例外処理（鑑賞時間10秒/再開5秒・完成余韻中の停止・なぞり一時停止・タブ非表示・PNG保存後再開・背景なじみ）
+  assert.match(mainJs, /dwellMs:\s*10000,\s*\n\s*resumeDwellMs:\s*5000,/);
   assert.match(mainJs, /成長完了 · まもなく次へ/);
   assert.match(
     mainJs,
@@ -1951,12 +1951,10 @@ test('#40 3D立体プレビュー（2D/3D切替・クォータニオン回転・
   const renderer3dJs = fs.readFileSync(path.join(ROOT_DIR, 'src/renderer3d.js'), 'utf8');
 
   assert.match(html, /class="light-bar-actions"[\s\S]*?id="btn-toggle-3d"[\s\S]*?3D立体/);
+  assert.match(html, /id="focus-btn-3d"/);
   assert.match(html, /id="light-bar-hint"/);
   assert.match(css, /#crystal-canvas\.is-3d\s*\{[^}]*touch-action:\s*none;/s);
-  assert.match(
-    css,
-    /body\.focus-mode\s+\.light-bar-actions\s*\{[^}]*flex-wrap:\s*nowrap;[^}]*overflow-x:\s*auto;/s
-  );
+  assert.match(css, /body\.focus-mode\s+\.focus-dock\s*\{[^}]*width:\s*max-content;/s);
   assert.match(mainJs, /toggle3DMode\(\)/);
   assert.match(mainJs, /fallbackTo2D\(/);
   assert.match(mainJs, /this\.els\.toggle3DBtn\.disabled\s*=\s*true;/);
@@ -2011,4 +2009,52 @@ test('#41 UI/UX改善（スマホヒント折り返し・無効状態・タッ�
   assert.match(html, /id="gallery-section"/);
   assert.match(mainJs, /this\.els\.headerStampCount\.textContent/);
   assert.match(mainJs, /this\.els\.headerGalleryCount\.textContent/);
+});
+
+test('#42 ボタン全面整理（R1〜R6：ラベル統一・操作3ボタン＋保存メニュー・見え方3チップ・折りたたみ2段・全画面1段バー・3段階階層とアイコン）', () => {
+  const html = fs.readFileSync(path.join(ROOT_DIR, 'index.html'), 'utf8');
+  const css = fs.readFileSync(path.join(ROOT_DIR, 'style.css'), 'utf8');
+  const mainJs = fs.readFileSync(path.join(ROOT_DIR, 'src/main.js'), 'utf8');
+
+  // R1: 紛らわしいラベル統一（おまかせ再生・全画面・成長コース）
+  assert.match(html, /id="btn-slideshow"[\s\S]*?おまかせ再生/);
+  assert.match(html, /id="btn-focus-mode"[^>]*class="canvas-expand-btn"[\s\S]*?全画面/);
+  assert.match(html, /成長コース（雲の旅）/);
+
+  // R2: 操作バー3ボタン化＋保存ポップオーバーメニュー＆全画面ボタンのキャンバス隅配置
+  assert.match(html, /class="canvas-frame"[\s\S]*?id="btn-focus-mode"/);
+  assert.match(html, /id="btn-save-menu"[^>]*aria-haspopup="menu"[^>]*aria-controls="save-popover"/);
+  assert.match(html, /id="save-popover"[^>]*role="menu"[^>]*hidden[\s\S]*?id="btn-save-gallery"[\s\S]*?id="btn-export-png"/);
+  assert.match(mainJs, /toggleSaveMenu\('main'\)/);
+  assert.match(mainJs, /closeSaveMenus\(\)/);
+  assert.match(css, /body:not\(\.focus-mode\)\s+\.action-bar\s*\{[^}]*grid-template-columns:/s);
+
+  // R3: プレビュー下バーを3チップ厳選（傾き連動はくわしく設定内へ移動）
+  const lightBarSection = html.slice(
+    html.indexOf('id="light-bar-actions"'),
+    html.indexOf('id="light-bar-hint"')
+  );
+  assert.match(lightBarSection, /id="btn-toggle-3d"/);
+  assert.match(lightBarSection, /id="btn-auto-spin"/);
+  assert.match(lightBarSection, /id="btn-slideshow"/);
+  assert.equal(lightBarSection.includes('id="btn-tilt-sensor"'), false);
+  assert.match(html, /id="panel-advanced"[\s\S]*?id="tilt-setting-row"[\s\S]*?id="btn-tilt-sensor"/);
+
+  // R4 (案A): 右パネル折りたたみ2段＋現在値サマリー同期
+  assert.match(html, /id="panel-presets"[\s\S]*?id="preset-drawer-summary"[\s\S]*?id="preset-list"[\s\S]*?id="auto-drift-group"/);
+  assert.match(html, /id="panel-advanced"[\s\S]*?id="advanced-drawer-summary"[\s\S]*?data-speed="normal"[\s\S]*?id="theme-group"[\s\S]*?id="slider-temp"/);
+  assert.match(mainJs, /updateDrawerSummaries\(\)/);
+
+  // R5: 全画面モード1段バー化（light-bar非表示＋focus-dockに3D・おまかせ・保存メニュー統合）
+  assert.match(css, /body\.focus-mode\s+\.light-bar\s*\{[^}]*display:\s*none;/s);
+  assert.match(html, /class="focus-dock"[\s\S]*?id="focus-btn-play"[\s\S]*?id="focus-btn-reset"[\s\S]*?id="focus-btn-3d"[\s\S]*?id="focus-btn-slideshow"[\s\S]*?id="focus-btn-save-menu"[\s\S]*?id="focus-btn-exit"/);
+  assert.match(html, /id="focus-save-popover"[^>]*role="menu"[^>]*hidden[\s\S]*?id="focus-btn-save"[\s\S]*?id="focus-btn-png"/);
+  assert.match(mainJs, /syncToggleButton\(this\.els\.focus3DBtn,\s*this\.is3DMode\)/);
+  assert.match(mainJs, /syncToggleButton\(this\.els\.focusSlideshowBtn,\s*this\.isSlideshowActive\)/);
+
+  // R6: 3段階階層とアイコン・動的再生アイコン更新
+  assert.match(css, /\.btn-chip-toggle\.is-active/);
+  assert.match(css, /\.canvas-expand-btn/);
+  assert.match(mainJs, /setPlayButtonState\(/);
+  assert.match(mainJs, /setButtonLabel\(/);
 });

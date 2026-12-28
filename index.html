@@ -4,7 +4,7 @@
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <title>Snow Crystal Atelier｜雪の結晶シミュレーター</title>
-    <link rel="stylesheet" href="./style.css?v=20261228-29" />
+    <link rel="stylesheet" href="./style.css?v=20261228-30" />
   </head>
   <body>
     <div class="app-shell">
@@ -111,9 +111,30 @@
                 height="600"
                 aria-label="リアルタイムに成長する雪の結晶（なぞって光と角度を操作、ダブルタップで戻す）"
               ></canvas>
+              <button
+                id="btn-focus-mode"
+                type="button"
+                class="canvas-expand-btn"
+                title="全画面で鑑賞する（F）"
+                aria-label="全画面で鑑賞する"
+              >
+                <svg
+                  class="btn-icon"
+                  viewBox="0 0 16 16"
+                  fill="none"
+                  stroke="currentColor"
+                  stroke-width="1.6"
+                  stroke-linecap="round"
+                  stroke-linejoin="round"
+                  aria-hidden="true"
+                >
+                  <path d="M6 2.5H2.5V6M10 2.5h3.5V6M13.5 10v3.5H10M2.5 10v3.5H6" />
+                </svg>
+                <span class="canvas-expand-label">全画面</span>
+              </button>
             </div>
 
-            <div class="light-bar" role="toolbar" aria-label="鑑賞オプション">
+            <div class="light-bar" role="toolbar" aria-label="見え方オプション">
               <div id="light-bar-scroll" class="light-bar-scroll">
                 <div id="light-bar-actions" class="light-bar-actions">
                   <button
@@ -123,16 +144,20 @@
                     aria-pressed="false"
                     title="3D立体表示に切り替えて360°回転鑑賞します"
                   >
-                    3D立体
-                  </button>
-                  <button
-                    id="btn-slideshow"
-                    type="button"
-                    class="light-chip"
-                    aria-pressed="false"
-                    title="雪の結晶を次々と自動で育てて鑑賞します"
-                  >
-                    自動鑑賞
+                    <svg
+                      class="chip-icon"
+                      viewBox="0 0 16 16"
+                      fill="none"
+                      stroke="currentColor"
+                      stroke-width="1.5"
+                      stroke-linecap="round"
+                      stroke-linejoin="round"
+                      aria-hidden="true"
+                    >
+                      <path d="M8 2 13.5 5v6L8 14 2.5 11V5L8 2Z" />
+                      <path d="M8 8v6M8 8l5.5-3M8 8 2.5 5" />
+                    </svg>
+                    <span>3D立体</span>
                   </button>
                   <button
                     id="btn-auto-spin"
@@ -141,17 +166,41 @@
                     aria-pressed="false"
                     title="光と結晶をゆっくり自動回転します"
                   >
-                    きらめき回転
+                    <svg
+                      class="chip-icon"
+                      viewBox="0 0 16 16"
+                      fill="none"
+                      stroke="currentColor"
+                      stroke-width="1.5"
+                      stroke-linecap="round"
+                      stroke-linejoin="round"
+                      aria-hidden="true"
+                    >
+                      <path d="M8 2v2.2M8 11.8V14M2 8h2.2M11.8 8H14M4 4l1.5 1.5M10.5 10.5 12 12M12 4l-1.5 1.5M5.5 10.5 4 12" />
+                    </svg>
+                    <span>きらめき回転</span>
                   </button>
                   <button
-                    id="btn-tilt-sensor"
+                    id="btn-slideshow"
                     type="button"
                     class="light-chip"
                     aria-pressed="false"
-                    hidden
-                    title="スマホの傾きに合わせて光と結晶を動かします"
+                    title="雪の結晶を次々と自動で育てて鑑賞します"
                   >
-                    傾き連動
+                    <svg
+                      class="chip-icon"
+                      viewBox="0 0 16 16"
+                      fill="none"
+                      stroke="currentColor"
+                      stroke-width="1.5"
+                      stroke-linecap="round"
+                      stroke-linejoin="round"
+                      aria-hidden="true"
+                    >
+                      <path d="M3 5.5A5.5 5.5 0 0 1 12.6 4M13 10.5A5.5 5.5 0 0 1 3.4 12" />
+                      <path d="M10.5 4h2.5V1.5M5.5 12H3v2.5" />
+                    </svg>
+                    <span>おまかせ再生</span>
                   </button>
                   <button
                     id="btn-reset-pose"
@@ -160,11 +209,11 @@
                     hidden
                     title="光や立体の角度を基準に戻します"
                   >
-                    角度を戻す
+                    <span>角度を戻す</span>
                   </button>
                 </div>
               </div>
-              <span id="light-bar-hint" class="light-bar-hint">なぞって光・回転 · ダブルタップで0°に戻す</span>
+              <span id="light-bar-hint" class="light-bar-hint">なぞって光・回転 · ダブルタップで戻す</span>
             </div>
           </div>
 
@@ -175,7 +224,16 @@
               class="btn btn-primary"
               title="再生・一時停止（Space）"
             >
-              一時停止
+              <svg
+                class="btn-icon"
+                viewBox="0 0 16 16"
+                fill="currentColor"
+                aria-hidden="true"
+              >
+                <rect x="4" y="3" width="2.8" height="10" rx="0.8" />
+                <rect x="9.2" y="3" width="2.8" height="10" rx="0.8" />
+              </svg>
+              <span class="btn-label">一時停止</span>
             </button>
             <button
               id="btn-reset"
@@ -183,26 +241,88 @@
               class="btn btn-secondary"
               title="新しく育てる（R）"
             >
-              新しく育てる
+              <svg
+                class="btn-icon"
+                viewBox="0 0 16 16"
+                fill="none"
+                stroke="currentColor"
+                stroke-width="1.6"
+                stroke-linecap="round"
+                stroke-linejoin="round"
+                aria-hidden="true"
+              >
+                <path d="M13 8a5 5 0 1 1-1.4-3.5L13 6" />
+                <path d="M13 2.5V6H9.5" />
+              </svg>
+              <span class="btn-label">新しく育てる</span>
             </button>
-            <button id="btn-save-gallery" type="button" class="btn btn-secondary">
-              図鑑に保存
-            </button>
-            <button id="btn-export-png" type="button" class="btn btn-secondary">
-              PNG保存
-            </button>
-            <button
-              id="btn-focus-mode"
-              type="button"
-              class="btn btn-ghost"
-              title="鑑賞モード切替（F）"
-            >
-              鑑賞モード
-            </button>
+            <div class="save-menu-wrap">
+              <button
+                id="btn-save-menu"
+                type="button"
+                class="btn btn-secondary btn-save-trigger"
+                aria-haspopup="menu"
+                aria-expanded="false"
+                aria-controls="save-popover"
+                title="図鑑への保存やPNG画像の書き出し"
+              >
+                <svg
+                  class="btn-icon"
+                  viewBox="0 0 16 16"
+                  fill="none"
+                  stroke="currentColor"
+                  stroke-width="1.6"
+                  stroke-linecap="round"
+                  stroke-linejoin="round"
+                  aria-hidden="true"
+                >
+                  <path d="M8 2.5v7.5M5 7l3 3 3-3M3 12.5h10" />
+                </svg>
+                <span class="btn-label">保存</span>
+                <svg
+                  class="btn-caret"
+                  viewBox="0 0 12 12"
+                  fill="none"
+                  stroke="currentColor"
+                  stroke-width="1.6"
+                  stroke-linecap="round"
+                  stroke-linejoin="round"
+                  aria-hidden="true"
+                >
+                  <path d="M3 4.5 6 7.5 9 4.5" />
+                </svg>
+              </button>
+              <div
+                id="save-popover"
+                class="save-popover"
+                role="menu"
+                aria-label="保存メニュー"
+                hidden
+              >
+                <button
+                  id="btn-save-gallery"
+                  type="button"
+                  class="save-menu-item"
+                  role="menuitem"
+                >
+                  <span class="save-menu-title">図鑑に保存</span>
+                  <span class="save-menu-sub">ミニ図鑑コレクションへ追加</span>
+                </button>
+                <button
+                  id="btn-export-png"
+                  type="button"
+                  class="save-menu-item"
+                  role="menuitem"
+                >
+                  <span class="save-menu-title">PNG画像を保存</span>
+                  <span class="save-menu-sub">高精細 1400×1400 で書き出し</span>
+                </button>
+              </div>
+            </div>
           </div>
         </section>
 
-        <!-- 操作パネル：2次元グラフ・微調整スライダー・代表プリセット -->
+        <!-- 操作パネル：環境マップ＋2つの折りたたみ設定 -->
         <aside class="control-column" aria-label="結晶の条件設定">
           <section class="control-section diagram-section">
             <div class="section-head">
@@ -213,7 +333,19 @@
                 class="btn-inline"
                 title="開始位置も成長中の変化もすべてランダムにおまかせで育てます"
               >
-                一期一会（おまかせ）
+                <svg
+                  class="chip-icon"
+                  viewBox="0 0 16 16"
+                  fill="none"
+                  stroke="currentColor"
+                  stroke-width="1.5"
+                  stroke-linecap="round"
+                  stroke-linejoin="round"
+                  aria-hidden="true"
+                >
+                  <path d="M8 2.2 9.4 6.2 13.5 7.5 9.4 8.8 8 12.8 6.6 8.8 2.5 7.5 6.6 6.2 8 2.2Z" />
+                </svg>
+                <span>一期一会（おまかせ）</span>
               </button>
             </div>
 
@@ -224,120 +356,153 @@
               </p>
             </div>
 
-            <div class="auto-drift-bar" aria-label="成長中のパラメーター自動変化">
-              <div class="auto-drift-head">
-                <span class="auto-drift-label">成長中の自動変化（雲の旅）</span>
+            <div class="diagram-foot">
+              <p class="section-hint diagram-hint">
+                なぞって形を変更 · 名前タップで切替
+              </p>
+              <button
+                id="auto-drift-status"
+                type="button"
+                class="auto-drift-status"
+                hidden
+              >
+                手動優先中 · 再開
+              </button>
+            </div>
+          </section>
+
+          <details id="panel-presets" class="settings-drawer presets-drawer">
+            <summary class="settings-drawer-summary">
+              <span class="settings-drawer-title">結晶を選ぶ・成長コース</span>
+              <span id="preset-drawer-summary" class="settings-drawer-val">樹枝状 · 固定</span>
+            </summary>
+            <div class="settings-drawer-body">
+              <section class="drawer-block presets-section" aria-label="代表プリセット">
+                <h3 class="drawer-sub-title">代表プリセット</h3>
+                <div id="preset-list" class="preset-grid" role="group" aria-label="雪の結晶プリセット"></div>
+                <p id="preset-description" class="preset-description">
+                  −15℃前後の湿った雲で育つ、鋭い60度の枝分かれが美しい定番の星形結晶です。
+                </p>
+              </section>
+
+              <hr class="section-divider" />
+
+              <section class="drawer-block auto-drift-bar" aria-label="成長コース">
+                <h3 class="drawer-sub-title">成長コース（雲の旅）</h3>
+                <div id="auto-drift-scroll" class="auto-drift-scroll">
+                  <div
+                    id="auto-drift-group"
+                    class="auto-drift-chips"
+                    role="group"
+                    aria-label="成長コース"
+                  ></div>
+                </div>
+                <p id="auto-drift-desc" class="auto-drift-desc">今の条件に固定して育てます</p>
+              </section>
+            </div>
+          </details>
+
+          <details id="panel-advanced" class="settings-drawer advanced-drawer">
+            <summary class="settings-drawer-summary">
+              <span class="settings-drawer-title">くわしく設定</span>
+              <span id="advanced-drawer-summary" class="settings-drawer-val">標準 · 深藍</span>
+            </summary>
+            <div class="settings-drawer-body">
+              <section class="drawer-block sliders-section">
+                <div class="speed-field">
+                  <span class="drawer-sub-title">成長スピード</span>
+                  <div class="segmented" role="group" aria-label="成長スピード">
+                    <button type="button" class="seg-btn" data-speed="slow" aria-pressed="false">
+                      ゆっくり
+                    </button>
+                    <button type="button" class="seg-btn is-active" data-speed="normal" aria-pressed="true">
+                      標準
+                    </button>
+                    <button type="button" class="seg-btn" data-speed="fast" aria-pressed="false">
+                      はやい
+                    </button>
+                  </div>
+                </div>
+              </section>
+
+              <hr class="section-divider" />
+
+              <section class="drawer-block theme-section" aria-label="背景色の切り替え">
+                <h3 class="drawer-sub-title">背景色</h3>
+                <div id="theme-group" class="theme-group" role="group" aria-label="背景テーマ"></div>
+              </section>
+
+              <hr class="section-divider" />
+
+              <section class="drawer-block fine-tune-block" aria-label="数値で微調整">
+                <div class="fine-tune-head">
+                  <h3 class="drawer-sub-title">数値で微調整</h3>
+                  <span id="fine-tune-summary-val" class="fine-tune-summary-val">-14.5℃ / 76%</span>
+                </div>
+                <div class="fine-tune-body">
+                  <div class="slider-field">
+                    <div class="slider-header">
+                      <label for="slider-temp" class="slider-label">気温</label>
+                      <output id="value-temp" for="slider-temp" class="slider-value">-14.5℃</output>
+                    </div>
+                    <input
+                      id="slider-temp"
+                      type="range"
+                      min="-25"
+                      max="-1"
+                      step="0.5"
+                      value="-14.5"
+                      class="range-input"
+                    />
+                    <div class="slider-scale" aria-hidden="true">
+                      <span>−25℃</span>
+                      <span>−15℃</span>
+                      <span>−1℃</span>
+                    </div>
+                    <p id="desc-temp" class="slider-desc">王道の樹枝状・扇状星板が最も育つ温度帯</p>
+                  </div>
+
+                  <div class="slider-field">
+                    <div class="slider-header">
+                      <label for="slider-humidity" class="slider-label">水蒸気量</label>
+                      <output id="value-humidity" for="slider-humidity" class="slider-value">76%</output>
+                    </div>
+                    <input
+                      id="slider-humidity"
+                      type="range"
+                      min="20"
+                      max="100"
+                      step="1"
+                      value="76"
+                      class="range-input"
+                    />
+                    <div class="slider-scale" aria-hidden="true">
+                      <span>少なめ (20%)</span>
+                      <span>たっぷり (100%)</span>
+                    </div>
+                    <p id="desc-humidity" class="slider-desc">活発に成長（繊細な樹枝・シダ状の枝分かれ）</p>
+                  </div>
+                </div>
+              </section>
+
+              <div id="tilt-setting-row" class="tilt-setting-row" hidden>
+                <div class="tilt-setting-text">
+                  <span class="drawer-sub-title">スマホの傾き連動</span>
+                  <span class="tilt-setting-hint">端末を傾けて光と角度を操作します</span>
+                </div>
                 <button
-                  id="auto-drift-status"
+                  id="btn-tilt-sensor"
                   type="button"
-                  class="auto-drift-status"
+                  class="light-chip"
+                  aria-pressed="false"
                   hidden
+                  title="スマホの傾きに合わせて光と結晶を動かします"
                 >
-                  手動優先中 · 再開
-                </button>
-              </div>
-              <div id="auto-drift-scroll" class="auto-drift-scroll">
-                <div
-                  id="auto-drift-group"
-                  class="auto-drift-chips"
-                  role="group"
-                  aria-label="自動変化モード"
-                ></div>
-              </div>
-              <p id="auto-drift-desc" class="auto-drift-desc">今の条件に固定して育てます</p>
-            </div>
-
-            <p class="section-hint diagram-hint">
-              なぞって条件変更・ダブルタップで再生成（長押しドラッグ可）・名前タップで切替
-            </p>
-          </section>
-
-          <section class="control-section sliders-section">
-            <div class="speed-field">
-              <span class="slider-label">成長スピード</span>
-              <div class="segmented" role="group" aria-label="成長スピード">
-                <button type="button" class="seg-btn" data-speed="slow" aria-pressed="false">
-                  ゆっくり
-                </button>
-                <button type="button" class="seg-btn is-active" data-speed="normal" aria-pressed="true">
-                  標準
-                </button>
-                <button type="button" class="seg-btn" data-speed="fast" aria-pressed="false">
-                  はやい
+                  傾き連動
                 </button>
               </div>
             </div>
-
-            <details class="fine-tune-details">
-              <summary class="fine-tune-summary">
-                <span class="fine-tune-summary-label">数値で微調整する</span>
-                <span id="fine-tune-summary-val" class="fine-tune-summary-val">-14.5℃ / 76%</span>
-              </summary>
-              <div class="fine-tune-body">
-                <div class="slider-field">
-                  <div class="slider-header">
-                    <label for="slider-temp" class="slider-label">気温（微調整）</label>
-                    <output id="value-temp" for="slider-temp" class="slider-value">-14.5℃</output>
-                  </div>
-                  <input
-                    id="slider-temp"
-                    type="range"
-                    min="-25"
-                    max="-1"
-                    step="0.5"
-                    value="-14.5"
-                    class="range-input"
-                  />
-                  <div class="slider-scale" aria-hidden="true">
-                    <span>−25℃</span>
-                    <span>−15℃</span>
-                    <span>−1℃</span>
-                  </div>
-                  <p id="desc-temp" class="slider-desc">王道の樹枝状・扇状星板が最も育つ温度帯</p>
-                </div>
-
-                <div class="slider-field">
-                  <div class="slider-header">
-                    <label for="slider-humidity" class="slider-label">水蒸気量（微調整）</label>
-                    <output id="value-humidity" for="slider-humidity" class="slider-value">76%</output>
-                  </div>
-                  <input
-                    id="slider-humidity"
-                    type="range"
-                    min="20"
-                    max="100"
-                    step="1"
-                    value="76"
-                    class="range-input"
-                  />
-                  <div class="slider-scale" aria-hidden="true">
-                    <span>少なめ (20%)</span>
-                    <span>たっぷり (100%)</span>
-                  </div>
-                  <p id="desc-humidity" class="slider-desc">活発に成長（繊細な樹枝・シダ状の枝分かれ）</p>
-                </div>
-              </div>
-            </details>
-          </section>
-
-          <hr class="section-divider presets-divider" />
-
-          <section class="control-section presets-section">
-            <h2 class="section-title">代表プリセット</h2>
-            <div id="preset-list" class="preset-grid" role="group" aria-label="雪の結晶プリセット"></div>
-            <p id="preset-description" class="preset-description">
-              −15℃前後の湿った雲で育つ、鋭い60度の枝分かれが美しい定番の星形結晶です。
-            </p>
-          </section>
-
-          <hr class="section-divider theme-divider" />
-
-          <section class="control-section theme-section" aria-label="背景色の切り替え">
-            <div class="theme-switcher">
-              <h2 class="section-title">背景色</h2>
-              <div id="theme-group" class="theme-group" role="group" aria-label="背景テーマ"></div>
-            </div>
-          </section>
+          </details>
         </aside>
       </main>
 
@@ -390,7 +555,7 @@
         <div id="gallery-empty" class="gallery-empty">
           <p class="empty-title">まだ保存された結晶がありません</p>
           <p class="empty-desc">
-            気に入った瞬間に「図鑑に保存」を押すと、ここにコレクションが並びます。
+            気に入った瞬間に「保存 → 図鑑に保存」を押すと、ここにコレクションが並びます。
           </p>
           <button id="btn-empty-save" type="button" class="btn btn-secondary gallery-empty-btn">
             いまの結晶を図鑑に保存
@@ -401,15 +566,19 @@
       </section>
     </div>
 
-    <!-- 鑑賞モード用フローティングバー -->
-    <div class="focus-dock" role="toolbar" aria-label="鑑賞モードの操作">
+    <!-- 全画面（鑑賞モード）用 1段フローティングバー -->
+    <div class="focus-dock" role="toolbar" aria-label="全画面の操作">
       <button
         id="focus-btn-play"
         type="button"
         class="btn btn-primary"
         title="再生・一時停止（Space）"
       >
-        一時停止
+        <svg class="btn-icon" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true">
+          <rect x="4" y="3" width="2.8" height="10" rx="0.8" />
+          <rect x="9.2" y="3" width="2.8" height="10" rx="0.8" />
+        </svg>
+        <span class="btn-label">一時停止</span>
       </button>
       <button
         id="focus-btn-reset"
@@ -417,17 +586,87 @@
         class="btn btn-secondary"
         title="新しく育てる（R）"
       >
-        新しく育てる
+        <svg
+          class="btn-icon"
+          viewBox="0 0 16 16"
+          fill="none"
+          stroke="currentColor"
+          stroke-width="1.6"
+          stroke-linecap="round"
+          stroke-linejoin="round"
+          aria-hidden="true"
+        >
+          <path d="M13 8a5 5 0 1 1-1.4-3.5L13 6" />
+          <path d="M13 2.5V6H9.5" />
+        </svg>
+        <span class="btn-label">新しく</span>
       </button>
-      <button id="focus-btn-save" type="button" class="btn btn-secondary">図鑑保存</button>
-      <button id="focus-btn-png" type="button" class="btn btn-secondary">PNG保存</button>
+      <button
+        id="focus-btn-3d"
+        type="button"
+        class="btn btn-chip-toggle"
+        aria-pressed="false"
+        title="3D立体表示を切り替え"
+      >
+        <span>3D</span>
+      </button>
+      <button
+        id="focus-btn-slideshow"
+        type="button"
+        class="btn btn-chip-toggle"
+        aria-pressed="false"
+        title="おまかせ再生を切り替え"
+      >
+        <span>おまかせ</span>
+      </button>
+      <div class="save-menu-wrap">
+        <button
+          id="focus-btn-save-menu"
+          type="button"
+          class="btn btn-secondary btn-save-trigger"
+          aria-haspopup="menu"
+          aria-expanded="false"
+          aria-controls="focus-save-popover"
+          title="図鑑への保存やPNG画像の書き出し"
+        >
+          <span class="btn-label">保存</span>
+          <svg
+            class="btn-caret"
+            viewBox="0 0 12 12"
+            fill="none"
+            stroke="currentColor"
+            stroke-width="1.6"
+            stroke-linecap="round"
+            stroke-linejoin="round"
+            aria-hidden="true"
+          >
+            <path d="M3 7.5 6 4.5 9 7.5" />
+          </svg>
+        </button>
+        <div
+          id="focus-save-popover"
+          class="save-popover"
+          role="menu"
+          aria-label="保存メニュー"
+          hidden
+        >
+          <button id="focus-btn-save" type="button" class="save-menu-item" role="menuitem">
+            <span class="save-menu-title">図鑑に保存</span>
+            <span class="save-menu-sub">ミニ図鑑コレクションへ追加</span>
+          </button>
+          <button id="focus-btn-png" type="button" class="save-menu-item" role="menuitem">
+            <span class="save-menu-title">PNG画像を保存</span>
+            <span class="save-menu-sub">高精細 1400×1400 で書き出し</span>
+          </button>
+        </div>
+      </div>
       <button
         id="focus-btn-exit"
         type="button"
         class="btn btn-ghost"
-        title="鑑賞モードを終了（Esc / F）"
+        title="全画面を終了（Esc / F）"
       >
-        鑑賞を終える
+        <span class="btn-label">閉じる</span>
       </button>
     </div>
 
@@ -437,6 +676,6 @@
       <button id="toast-undo" type="button" class="toast-undo" hidden>元に戻す</button>
     </div>
 
-    <script type="module" src="./src/main.js?v=20261228-29"></script>
+    <script type="module" src="./src/main.js?v=20261228-30"></script>
   </body>
 </html>
