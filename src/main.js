@@ -10,34 +10,36 @@ import {
   describeHumidity,
   createRandomSeed,
   createRandomCondition,
-} from './presets.js?v=20261228-40';
-import { SnowCrystalSimulation } from './simulation.js?v=20261228-40';
-import { SnowCrystalRenderer, MAX_LIGHT_ELEVATION } from './renderer.js?v=20261228-40';
+} from './presets.js?v=20261228-41';
+import { SnowCrystalSimulation } from './simulation.js?v=20261228-41';
+import { SnowCrystalRenderer, MAX_LIGHT_ELEVATION } from './renderer.js?v=20261228-41';
 import {
   SnowCrystalRenderer3D,
   DEFAULT_3D_POSE,
   STILL_3D_QUALITY_CONFIG,
+  STILL_2D_GPU_QUALITY_CONFIG,
   quatFromEuler,
   isWebGLSupported,
   compute3DQualityConfig,
-} from './renderer3d.js?v=20261228-40';
-import { CrystalGallery, STORAGE_KEY } from './gallery.js?v=20261228-40';
-import { ConditionDiagram } from './diagram.js?v=20261228-40';
+  compute2DGpuQualityConfig,
+} from './renderer3d.js?v=20261228-41';
+import { CrystalGallery, STORAGE_KEY } from './gallery.js?v=20261228-41';
+import { ConditionDiagram } from './diagram.js?v=20261228-41';
 import {
   STAMP_STORAGE_KEY,
   getStampById,
   classifyPresetByCondition,
   classifyCrystalStamp,
   StampBook,
-} from './stamps.js?v=20261228-40';
+} from './stamps.js?v=20261228-41';
 import {
   renderStageTriviaView,
   renderStampBookView,
   renderStampDetailView,
   renderGalleryView,
-} from './collection-ui.js?v=20261228-40';
-import { IceSoundEngine, SOUND_STORAGE_KEY } from './sound.js?v=20261228-40';
-import { ScreenWakeLockController } from './wake-lock.js?v=20261228-40';
+} from './collection-ui.js?v=20261228-41';
+import { IceSoundEngine, SOUND_STORAGE_KEY } from './sound.js?v=20261228-41';
+import { ScreenWakeLockController } from './wake-lock.js?v=20261228-41';
 
 const DEFAULT_3D_QUAT = quatFromEuler(
   DEFAULT_3D_POSE.rotX,
@@ -247,6 +249,7 @@ class SnowCrystalApp {
   constructor() {
     this.sim = new SnowCrystalSimulation(152);
     this.canvas = document.getElementById('crystal-canvas');
+    this.glCanvas = document.getElementById('crystal-gl-canvas');
     this.renderer = new SnowCrystalRenderer(this.canvas, 520);
     this.gallery = new CrystalGallery();
     this.stampBook = new StampBook();
@@ -299,6 +302,7 @@ class SnowCrystalApp {
     this.boundHandleDeviceOrientation = (e) => this.handleDeviceOrientation(e);
 
     this.is3DMode = false;
+    this.isGpu2DActive = false;
     this.renderer3d = null;
     this.tilt3DTarget = this.createDefaultTilt3DTarget();
 
@@ -330,6 +334,7 @@ class SnowCrystalApp {
     this.updateDrawerSummaries();
     this.renderStamps();
     this.renderGallery();
+    this.initGpu2DAcceleration();
     this.resizeCanvas();
     this.updateDriftScrollCue();
     this.updateLightScrollCue();
@@ -1583,6 +1588,74 @@ class SnowCrystalApp {
     this.updateStatusUI();
   }
 
+  ensureGpuEngine() {
+    if (this.renderer3d) {
+      return this.renderer3d.ensureContext();
+    }
+    if (!isWebGLSupported()) {
+      return false;
+    }
+    this.renderer3d = new SnowCrystalRenderer3D({
+      canvas: this.glCanvas,
+      onContextLost: () => this.handleGpuContextLost(),
+    });
+    return this.renderer3d.ensureContext();
+  }
+
+  handleGpuContextLost() {
+    this.isGpu2DActive = false;
+    if (this.is3DMode) {
+      this.fallbackTo2D(WEBGL_LOST_MSG);
+      this.renderCurrentFrame();
+      return;
+    }
+    this.syncGpuRenderOverride();
+    this.renderCurrentFrame();
+  }
+
+  initGpu2DAcceleration() {
+    if (!this.glCanvas) return;
+    if (this.ensureGpuEngine() && this.renderer3d.supports2DGpu()) {
+      this.isGpu2DActive = true;
+      this.syncGpuRenderOverride();
+    }
+  }
+
+  syncGpuRenderOverride() {
+    if (this.is3DMode && this.renderer3d) {
+      if (this.glCanvas) this.glCanvas.hidden = false;
+      this.renderer.setRenderOverride((sim, opts) => this.render3DFrame(sim, opts));
+    } else if (this.isGpu2DActive && this.renderer3d) {
+      if (this.glCanvas) this.glCanvas.hidden = false;
+      this.renderer.setRenderOverride((sim, opts) => this.render2DGpuFrame(sim, opts));
+    } else {
+      if (this.glCanvas) this.glCanvas.hidden = true;
+      this.renderer.setRenderOverride(null);
+    }
+  }
+
+  render2DGpuFrame(sim, opts = null) {
+    if (this.is3DMode || !this.isGpu2DActive || !this.renderer3d) return false;
+    const isHighResStill = Boolean(opts?.highResStill);
+    const quality = isHighResStill
+      ? STILL_2D_GPU_QUALITY_CONFIG
+      : compute2DGpuQualityConfig(this.renderer.getQualityTier());
+    const hexData = this.renderer.buildHexTextureData(sim);
+    const ok = this.renderer3d.render2DToCanvas(
+      this.canvas,
+      hexData,
+      this.renderer.theme,
+      this.renderer.getViewPose(),
+      quality
+    );
+    if (!ok) {
+      this.isGpu2DActive = false;
+      this.syncGpuRenderOverride();
+      return false;
+    }
+    return true;
+  }
+
   render3DFrame(sim, opts = null) {
     if (!this.is3DMode || !this.renderer3d) return false;
     const isHighResStill = Boolean(opts?.highResStill);
@@ -1590,9 +1663,20 @@ class SnowCrystalApp {
       ? STILL_3D_QUALITY_CONFIG
       : compute3DQualityConfig(this.renderer.getQualityTier());
     const preferFullSurface = isHighResStill || Boolean(sim?.isComplete);
-    const surface = this.renderer.buildSurfaceTextureData(sim, preferFullSurface);
-    const ok = this.renderer3d.renderToCanvas(this.canvas, surface, this.renderer.theme, quality);
+    let ok = false;
+    if (this.renderer3d.supportsHexBake()) {
+      const hexData = this.renderer.buildHexTextureData(sim);
+      ok = this.renderer3d.render3DFromHex(this.canvas, hexData, this.renderer.theme, {
+        ...quality,
+        preferHighResBake: preferFullSurface,
+      });
+    }
     if (!ok) {
+      const surface = this.renderer.buildSurfaceTextureData(sim, preferFullSurface);
+      ok = this.renderer3d.renderToCanvas(this.canvas, surface, this.renderer.theme, quality);
+    }
+    if (!ok) {
+      this.isGpu2DActive = false;
       this.fallbackTo2D(WEBGL_LOST_MSG);
       return false;
     }
@@ -1601,7 +1685,7 @@ class SnowCrystalApp {
 
   fallbackTo2D(message = null) {
     this.is3DMode = false;
-    this.renderer.setRenderOverride(null);
+    this.syncGpuRenderOverride();
     this.updateLightControlsUI();
     if (message) {
       this.showToast(message);
@@ -1617,22 +1701,7 @@ class SnowCrystalApp {
       return;
     }
 
-    if (!this.renderer3d) {
-      if (!isWebGLSupported()) {
-        this.showToast(WEBGL_UNAVAILABLE_MSG);
-        return;
-      }
-      this.renderer3d = new SnowCrystalRenderer3D({
-        onContextLost: () => {
-          if (this.is3DMode) {
-            this.fallbackTo2D(WEBGL_LOST_MSG);
-            this.renderCurrentFrame();
-          }
-        },
-      });
-    }
-
-    if (!this.renderer3d.ensureContext()) {
+    if (!this.ensureGpuEngine()) {
       this.showToast(WEBGL_UNAVAILABLE_MSG);
       return;
     }
@@ -1642,7 +1711,7 @@ class SnowCrystalApp {
       this.tiltOrigin = null;
     }
     this.is3DMode = true;
-    this.renderer.setRenderOverride((sim, opts) => this.render3DFrame(sim, opts));
+    this.syncGpuRenderOverride();
     this.updateLightControlsUI();
     this.renderCurrentFrame();
     if (this.is3DMode) {
@@ -2128,6 +2197,18 @@ class SnowCrystalApp {
     return res;
   }
 
+  resolveHighRes3DSurface() {
+    if (this.renderer3d?.supportsHexBake()) {
+      const baked = this.renderer3d.bakeSurfaceFromHex(
+        this.renderer.buildHexTextureData(this.sim),
+        1024
+      );
+      if (baked) return baked;
+    }
+    this.renderer.setQualityTier(0);
+    return this.renderer.buildSurfaceTextureData(this.sim, true);
+  }
+
   saveToGallery() {
     if (this.isExporting) return;
     if (this.sim.stepCount < 5) {
@@ -2138,12 +2219,23 @@ class SnowCrystalApp {
     let thumbnail = null;
     let fellBackTo2D = false;
     if (this.is3DMode && this.renderer3d) {
-      this.renderer.setQualityTier(0);
-      const surface = this.renderer.buildSurfaceTextureData(this.sim);
+      const surface = this.resolveHighRes3DSurface();
       thumbnail = this.renderer3d.captureThumbnail(surface, this.renderer.theme);
       if (!thumbnail) {
         fellBackTo2D = true;
+        this.isGpu2DActive = false;
         this.fallbackTo2D();
+        this.renderWithQuality(0);
+      }
+    } else if (this.isGpu2DActive && this.renderer3d) {
+      thumbnail = this.renderer3d.captureThumbnail2D(
+        this.renderer.buildHexTextureData(this.sim),
+        this.renderer.theme,
+        this.renderer.getViewPose()
+      );
+      if (!thumbnail) {
+        this.isGpu2DActive = false;
+        this.syncGpuRenderOverride();
         this.renderWithQuality(0);
       }
     }
@@ -2239,8 +2331,7 @@ class SnowCrystalApp {
         let result;
         let exportedSize = 1400;
         if (exportIn3D) {
-          this.renderer.setQualityTier(0);
-          const surface = this.renderer.buildSurfaceTextureData(this.sim);
+          const surface = this.resolveHighRes3DSurface();
           const res3d = await this.renderer3d.exportHighResPngBlob(
             surface,
             this.renderer.theme,
@@ -2249,6 +2340,20 @@ class SnowCrystalApp {
           );
           result = res3d.blob || res3d.dataUrl;
           exportedSize = res3d.size || 1400;
+        } else if (this.isGpu2DActive && this.renderer3d) {
+          try {
+            const hexData = this.renderer.buildHexTextureData(this.sim);
+            const res2d = await this.renderer3d.exportHighResPngBlob2D(
+              hexData,
+              this.renderer.theme,
+              1400,
+              exportPose
+            );
+            result = res2d.blob || res2d.dataUrl;
+            exportedSize = res2d.size || 1400;
+          } catch {
+            result = await this.renderer.exportHighResPngBlob(this.sim, 1400, exportPose);
+          }
         } else {
           result = await this.renderer.exportHighResPngBlob(this.sim, 1400, exportPose);
         }
@@ -2259,7 +2364,7 @@ class SnowCrystalApp {
         this.showToast(
           exportIn3D
             ? `3D高精細PNG画像（${exportedSize}×${exportedSize}）を書き出しました`
-            : '高精細PNG画像（1400×1400）を書き出しました'
+            : `高精細PNG画像（${exportedSize}×${exportedSize}）を書き出しました`
         );
       } catch {
         this.showToast('画像の書き出しに失敗しました。もう一度お試しください。');
@@ -2271,7 +2376,7 @@ class SnowCrystalApp {
         this.isExporting = false;
         this.setExportControlsDisabled(false);
         const resized = this.resizeCanvas();
-        if (!resized && exportIn3D && this.is3DMode) {
+        if (!resized && (exportIn3D || this.isGpu2DActive)) {
           this.renderCurrentFrame();
         }
         if (this.needsAnimationLoop()) {
@@ -2433,7 +2538,7 @@ class SnowCrystalApp {
     const upRule = PERF_CONFIG.upgradeThresholds[this.perfTier];
     const canEvaluateUpgrade =
       Boolean(upRule) &&
-      (this.is3DMode || this.sim.getProgress() >= PERF_CONFIG.upgradeMinProgress);
+      (this.is3DMode || this.isGpu2DActive || this.sim.getProgress() >= PERF_CONFIG.upgradeMinProgress);
     if (canEvaluateUpgrade && workMs <= upRule.workMs && this.emaFrameMs <= upRule.emaMs) {
       this.perfLightStreak += 1;
       this.perfHeavyStreak = 0;

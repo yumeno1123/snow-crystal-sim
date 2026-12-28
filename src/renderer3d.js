@@ -1,5 +1,13 @@
-import { BACKDROP_THEMES } from './presets.js?v=20261228-40';
-import { computeLightRig, MAX_LIGHT_ELEVATION } from './renderer.js?v=20261228-40';
+import { BACKDROP_THEMES } from './presets.js?v=20261228-41';
+import { computeLightRig, MAX_LIGHT_ELEVATION } from './renderer.js?v=20261228-41';
+import {
+  BAKE_SURFACE_FRAGMENT_SHADER_SRC,
+  FRAGMENT_SHADER_2D_SRC,
+  compute2DGpuQualityConfig,
+  STILL_2D_GPU_QUALITY_CONFIG,
+} from './gpu-shaders.js?v=20261228-41';
+
+export { compute2DGpuQualityConfig, STILL_2D_GPU_QUALITY_CONFIG };
 
 export const DEFAULT_3D_POSE = Object.freeze({
   rotX: 0.42,
@@ -60,6 +68,8 @@ uniform float uBaseRatio;
 uniform float uTerraceStrength;
 uniform float uBevelK;
 uniform float uMarchSteps;
+uniform float uActiveRadius;
+uniform float uAirDistScale;
 
 const float MASK_CUT = 0.34;
 const float XY_SCALE = 0.14;
@@ -117,12 +127,16 @@ vec2 intersectBox(vec3 ro, vec3 rd, vec3 bMin, vec3 bMax) {
   return vec2(tNear, tFar);
 }
 
-vec3 sampleSurface(vec2 xy) {
+vec4 sampleSurface4(vec2 xy) {
   if (abs(xy.x) > 1.0 || abs(xy.y) > 1.0) {
-    return vec3(0.0);
+    return vec4(0.0);
   }
   vec2 uv = xy * 0.5 + 0.5;
-  return texture2D(uSurfaceTex, uv).rgb;
+  return texture2D(uSurfaceTex, uv);
+}
+
+vec3 sampleSurface(vec2 xy) {
+  return sampleSurface4(xy).rgb;
 }
 
 float sMax(float a, float b, float k) {
@@ -141,8 +155,10 @@ float evalHalfHeight(vec3 surf) {
   return uHalfThick * (baseThick + relief);
 }
 
-float evalSlabSdf(vec3 p, out vec3 surf, out float halfH, out float sideWeight) {
-  surf = sampleSurface(p.xy);
+float evalSlabSdf(vec3 p, out vec3 surf, out float halfH, out float sideWeight, out float airDistNorm) {
+  vec4 raw = sampleSurface4(p.xy);
+  surf = raw.rgb;
+  airDistNorm = raw.a;
   halfH = evalHalfHeight(surf);
   float dXY = (MASK_CUT - surf.g) * XY_SCALE;
   float dZ = abs(p.z) - halfH;
@@ -245,12 +261,13 @@ void main() {
   vec3 lro = uInvRot * ro;
   vec3 lrd = uInvRot * rd;
 
+  float boxXY = clamp(uActiveRadius, 0.12, 1.01);
   float boxZ = uHalfThick + 0.003;
   vec2 boxHit = intersectBox(
     lro,
     lrd,
-    vec3(-1.01, -1.01, -boxZ),
-    vec3(1.01, 1.01, boxZ)
+    vec3(-boxXY, -boxXY, -boxZ),
+    vec3(boxXY, boxXY, boxZ)
   );
 
   if (boxHit.x > boxHit.y || boxHit.y < 0.0) {
@@ -264,23 +281,23 @@ void main() {
 
   const int MAX_MARCH_STEPS = 144;
   float marchSteps = clamp(uMarchSteps, 40.0, float(MAX_MARCH_STEPS));
-  float dt = span / marchSteps;
+  float fineDt = max(span / marchSteps, min(uHalfThick * 0.16, 0.005));
 
   bool hit = false;
   float tPrev = tStart;
-  float tCurr = tStart;
+  float tCurr = tStart + min(0.5 * fineDt, span * 0.5);
   vec3 surfHit = vec3(0.0);
   float halfHHit = 0.0;
   float sideWeightHit = 0.0;
 
   for (int i = 0; i < MAX_MARCH_STEPS; i++) {
     if (float(i) >= marchSteps) break;
-    tCurr = tStart + (float(i) + 0.5) * dt;
     vec3 p = lro + lrd * tCurr;
     vec3 s;
     float hh;
     float sw;
-    float d = evalSlabSdf(p, s, hh, sw);
+    float airNorm;
+    float d = evalSlabSdf(p, s, hh, sw, airNorm);
     if (d <= 0.0) {
       hit = true;
       surfHit = s;
@@ -288,7 +305,10 @@ void main() {
       sideWeightHit = sw;
       break;
     }
+    if (tCurr >= tEnd) break;
     tPrev = tCurr;
+    float stepDt = max(fineDt, airNorm * uAirDistScale);
+    tCurr = min(tEnd, tCurr + stepDt);
   }
 
   if (!hit) {
@@ -305,7 +325,8 @@ void main() {
     vec3 sm;
     float hhm;
     float swm;
-    float dm = evalSlabSdf(pm, sm, hhm, swm);
+    float airm;
+    float dm = evalSlabSdf(pm, sm, hhm, swm, airm);
     if (dm <= 0.0) {
       hi = mid;
       surfHit = sm;
@@ -651,18 +672,140 @@ function compileShader(gl, type, source) {
   return shader;
 }
 
+function linkProgram(gl, vsSrc, fsSrc, uniformNames) {
+  const vs = compileShader(gl, gl.VERTEX_SHADER, vsSrc);
+  const fs = compileShader(gl, gl.FRAGMENT_SHADER, fsSrc);
+  if (!vs || !fs) {
+    if (vs) gl.deleteShader(vs);
+    if (fs) gl.deleteShader(fs);
+    return null;
+  }
+  const program = gl.createProgram();
+  gl.attachShader(program, vs);
+  gl.attachShader(program, fs);
+  gl.linkProgram(program);
+  gl.deleteShader(vs);
+  gl.deleteShader(fs);
+  if (!gl.getProgramParameter(program, gl.LINK_STATUS)) {
+    gl.deleteProgram(program);
+    return null;
+  }
+  const uniforms = {};
+  for (const name of uniformNames) {
+    uniforms[name] = gl.getUniformLocation(program, name);
+  }
+  return {
+    program,
+    posAttrib: gl.getAttribLocation(program, 'aPos'),
+    uniforms,
+  };
+}
+
+const UNIFORMS_3D = [
+  'uSurfaceTex',
+  'uTexel',
+  'uRot',
+  'uInvRot',
+  'uBgMode',
+  'uBgInner',
+  'uBgMid',
+  'uBgOuter',
+  'uHaloColor',
+  'uHaloStrength',
+  'uIceBase',
+  'uIceMid',
+  'uIceBright',
+  'uDarkRefractTint',
+  'uGrooveShadow',
+  'uRefractStrength',
+  'uBevelShadowStrength',
+  'uL1',
+  'uH1',
+  'uL2',
+  'uH2',
+  'uEnvKey',
+  'uEnvFill',
+  'uEnvShift',
+  'uHalfThick',
+  'uBaseRatio',
+  'uTerraceStrength',
+  'uBevelK',
+  'uMarchSteps',
+  'uActiveRadius',
+  'uAirDistScale',
+];
+
+const UNIFORMS_2D = [
+  'uHexTex',
+  'uInvHexTexSize',
+  'uMaxCoord',
+  'uSpanHex',
+  'uActiveHexR',
+  'uInvHaloHex',
+  'uCosC',
+  'uSinC',
+  'uShadowOffset',
+  'uBgMode',
+  'uBgInner',
+  'uBgMid',
+  'uBgOuter',
+  'uHaloColor',
+  'uHaloStrength',
+  'uVaporTint',
+  'uIceBase',
+  'uIceMid',
+  'uIceBright',
+  'uDarkRefractTint',
+  'uGrooveShadow',
+  'uGlassBaseOpacity',
+  'uRefractStrength',
+  'uBevelShadowStrength',
+  'uL1',
+  'uH1',
+  'uL2',
+  'uH2',
+  'uEnvKey',
+  'uEnvFill',
+  'uEnvShift',
+];
+
+const UNIFORMS_BAKE = [
+  'uHexTex',
+  'uInvHexTexSize',
+  'uMaxCoord',
+  'uSpanHex',
+  'uActiveHexR',
+  'uMaxFrozenRadius',
+];
+
 export class SnowCrystalRenderer3D {
-  constructor({ onContextLost } = {}) {
+  constructor({ onContextLost, canvas = null } = {}) {
     this.onContextLost = typeof onContextLost === 'function' ? onContextLost : null;
+    this.displayCanvas = canvas || null;
+    this.isDirectCanvas = Boolean(this.displayCanvas);
     this.glCanvas = null;
     this.gl = null;
     this.program = null;
+    this.program2d = null;
+    this.programBake = null;
     this.quadBuffer = null;
     this.surfaceTex = null;
+    this.hexTex = null;
+    this.surfaceFbo = null;
+    this.surfaceFboTex = null;
     this.posAttrib = -1;
+    this.posAttrib2d = -1;
+    this.posAttribBake = -1;
     this.uniforms = null;
+    this.uniforms2d = null;
+    this.uniformsBake = null;
     this.uploadedVersion = -1;
     this.uploadedSize = 0;
+    this.uploadedHexVersion = -1;
+    this.uploadedHexTexSize = 0;
+    this.bakedSurfaceSize = 0;
+    this.bakedSurfaceVersion = -1;
+    this.fboSupported = true;
     this.isContextLost = false;
 
     this.quat = quatFromEuler(DEFAULT_3D_POSE.rotX, DEFAULT_3D_POSE.rotY, DEFAULT_3D_POSE.rotZ);
@@ -676,6 +819,8 @@ export class SnowCrystalRenderer3D {
       }
       this.isContextLost = true;
       this.uploadedVersion = -1;
+      this.uploadedHexVersion = -1;
+      this.bakedSurfaceVersion = -1;
       if (this.onContextLost) {
         this.onContextLost();
       }
@@ -684,6 +829,8 @@ export class SnowCrystalRenderer3D {
     this.boundContextRestored = () => {
       this.isContextLost = false;
       this.uploadedVersion = -1;
+      this.uploadedHexVersion = -1;
+      this.bakedSurfaceVersion = -1;
       this.disposeGlResources();
     };
   }
@@ -735,9 +882,11 @@ export class SnowCrystalRenderer3D {
     if (typeof document === 'undefined') return false;
 
     if (!this.glCanvas) {
-      this.glCanvas = document.createElement('canvas');
-      this.glCanvas.width = 520;
-      this.glCanvas.height = 520;
+      this.glCanvas = this.displayCanvas || document.createElement('canvas');
+      if (!this.displayCanvas) {
+        this.glCanvas.width = 520;
+        this.glCanvas.height = 520;
+      }
       this.glCanvas.addEventListener('webglcontextlost', this.boundContextLost, false);
       this.glCanvas.addEventListener('webglcontextrestored', this.boundContextRestored, false);
     }
@@ -759,24 +908,12 @@ export class SnowCrystalRenderer3D {
       return false;
     }
 
-    const vs = compileShader(gl, gl.VERTEX_SHADER, VERTEX_SHADER_SRC);
-    const fs = compileShader(gl, gl.FRAGMENT_SHADER, FRAGMENT_SHADER_SRC);
-    if (!vs || !fs) {
-      if (vs) gl.deleteShader(vs);
-      if (fs) gl.deleteShader(fs);
+    const prog3d = linkProgram(gl, VERTEX_SHADER_SRC, FRAGMENT_SHADER_SRC, UNIFORMS_3D);
+    if (!prog3d) {
       return false;
     }
-
-    const program = gl.createProgram();
-    gl.attachShader(program, vs);
-    gl.attachShader(program, fs);
-    gl.linkProgram(program);
-    gl.deleteShader(vs);
-    gl.deleteShader(fs);
-    if (!gl.getProgramParameter(program, gl.LINK_STATUS)) {
-      gl.deleteProgram(program);
-      return false;
-    }
+    const prog2d = linkProgram(gl, VERTEX_SHADER_SRC, FRAGMENT_SHADER_2D_SRC, UNIFORMS_2D);
+    const progBake = linkProgram(gl, VERTEX_SHADER_SRC, BAKE_SURFACE_FRAGMENT_SHADER_SRC, UNIFORMS_BAKE);
 
     const quadBuffer = gl.createBuffer();
     gl.bindBuffer(gl.ARRAY_BUFFER, quadBuffer);
@@ -793,65 +930,74 @@ export class SnowCrystalRenderer3D {
     gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR);
     gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
 
-    const uniformNames = [
-      'uSurfaceTex',
-      'uTexel',
-      'uRot',
-      'uInvRot',
-      'uBgMode',
-      'uBgInner',
-      'uBgMid',
-      'uBgOuter',
-      'uHaloColor',
-      'uHaloStrength',
-      'uIceBase',
-      'uIceMid',
-      'uIceBright',
-      'uDarkRefractTint',
-      'uGrooveShadow',
-      'uRefractStrength',
-      'uBevelShadowStrength',
-      'uL1',
-      'uH1',
-      'uL2',
-      'uH2',
-      'uEnvKey',
-      'uEnvFill',
-      'uEnvShift',
-      'uHalfThick',
-      'uBaseRatio',
-      'uTerraceStrength',
-      'uBevelK',
-      'uMarchSteps',
-    ];
-    const uniforms = {};
-    for (const name of uniformNames) {
-      uniforms[name] = gl.getUniformLocation(program, name);
-    }
+    const hexTex = gl.createTexture();
+    gl.bindTexture(gl.TEXTURE_2D, hexTex);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.NEAREST);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.NEAREST);
 
     this.gl = gl;
-    this.program = program;
+    this.program = prog3d.program;
+    this.posAttrib = prog3d.posAttrib;
+    this.uniforms = prog3d.uniforms;
+    this.program2d = prog2d ? prog2d.program : null;
+    this.posAttrib2d = prog2d ? prog2d.posAttrib : -1;
+    this.uniforms2d = prog2d ? prog2d.uniforms : null;
+    this.programBake = progBake ? progBake.program : null;
+    this.posAttribBake = progBake ? progBake.posAttrib : -1;
+    this.uniformsBake = progBake ? progBake.uniforms : null;
     this.quadBuffer = quadBuffer;
     this.surfaceTex = surfaceTex;
-    this.posAttrib = gl.getAttribLocation(program, 'aPos');
-    this.uniforms = uniforms;
+    this.hexTex = hexTex;
     this.uploadedVersion = -1;
     this.uploadedSize = 0;
+    this.uploadedHexVersion = -1;
+    this.uploadedHexTexSize = 0;
+    this.bakedSurfaceSize = 0;
+    this.bakedSurfaceVersion = -1;
+    this.fboSupported = Boolean(this.programBake);
     this.isContextLost = false;
     return true;
+  }
+
+  supports2DGpu() {
+    return Boolean(this.ensureContext() && this.program2d && this.hexTex);
+  }
+
+  supportsHexBake() {
+    return Boolean(this.ensureContext() && this.fboSupported && this.programBake && this.hexTex);
   }
 
   disposeGlResources() {
     if (!this.gl) return;
     const gl = this.gl;
     if (this.surfaceTex) gl.deleteTexture(this.surfaceTex);
+    if (this.hexTex) gl.deleteTexture(this.hexTex);
+    if (this.surfaceFboTex) gl.deleteTexture(this.surfaceFboTex);
+    if (this.surfaceFbo) gl.deleteFramebuffer(this.surfaceFbo);
     if (this.quadBuffer) gl.deleteBuffer(this.quadBuffer);
     if (this.program) gl.deleteProgram(this.program);
+    if (this.program2d) gl.deleteProgram(this.program2d);
+    if (this.programBake) gl.deleteProgram(this.programBake);
     this.surfaceTex = null;
+    this.hexTex = null;
+    this.surfaceFboTex = null;
+    this.surfaceFbo = null;
     this.quadBuffer = null;
     this.program = null;
+    this.program2d = null;
+    this.programBake = null;
     this.posAttrib = -1;
+    this.posAttrib2d = -1;
+    this.posAttribBake = -1;
     this.uniforms = null;
+    this.uniforms2d = null;
+    this.uniformsBake = null;
+    this.uploadedHexVersion = -1;
+    this.uploadedHexTexSize = 0;
+    this.bakedSurfaceSize = 0;
+    this.bakedSurfaceVersion = -1;
   }
 
   getDeviceLimits() {
@@ -889,109 +1035,140 @@ export class SnowCrystalRenderer3D {
     return true;
   }
 
-  drawInternal(size, surfaceData, theme, poseSnapshot = null, renderOpts = null) {
-    if (!this.ensureContext()) return false;
+  uploadHexTexture(hexData) {
     const gl = this.gl;
-    const safeSize = computeSafeExportSize(size, this.getDeviceLimits());
+    if (!gl || !this.hexTex || !hexData || !hexData.data) return false;
+    const { data, texSize, stride, version } = hexData;
+    if (version === this.uploadedHexVersion && texSize === this.uploadedHexTexSize) {
+      return true;
+    }
 
+    gl.activeTexture(gl.TEXTURE0);
+    gl.bindTexture(gl.TEXTURE_2D, this.hexTex);
+    gl.pixelStorei(gl.UNPACK_ALIGNMENT, 1);
+    gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, 0);
+
+    if (texSize === this.uploadedHexTexSize && stride > 0 && stride <= texSize) {
+      const subView = data.subarray(0, texSize * stride * 4);
+      gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 0, texSize, stride, gl.RGBA, gl.UNSIGNED_BYTE, subView);
+    } else {
+      gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, texSize, texSize, 0, gl.RGBA, gl.UNSIGNED_BYTE, data);
+      this.uploadedHexTexSize = texSize;
+    }
+    this.uploadedHexVersion = version;
+    return true;
+  }
+
+  ensureSurfaceFbo(bakeSize) {
+    const gl = this.gl;
+    if (!gl || !this.fboSupported || !this.programBake) return false;
+    if (this.surfaceFbo && this.surfaceFboTex && this.bakedSurfaceSize === bakeSize) {
+      return true;
+    }
+
+    if (!this.surfaceFbo) {
+      this.surfaceFbo = gl.createFramebuffer();
+    }
+    if (!this.surfaceFboTex) {
+      this.surfaceFboTex = gl.createTexture();
+    }
+    if (!this.surfaceFbo || !this.surfaceFboTex) {
+      this.fboSupported = false;
+      return false;
+    }
+
+    gl.bindTexture(gl.TEXTURE_2D, this.surfaceFboTex);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
+    gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, bakeSize, bakeSize, 0, gl.RGBA, gl.UNSIGNED_BYTE, null);
+
+    gl.bindFramebuffer(gl.FRAMEBUFFER, this.surfaceFbo);
+    gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, this.surfaceFboTex, 0);
+    const status = gl.checkFramebufferStatus(gl.FRAMEBUFFER);
+    gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+
+    if (status !== gl.FRAMEBUFFER_COMPLETE) {
+      gl.deleteFramebuffer(this.surfaceFbo);
+      gl.deleteTexture(this.surfaceFboTex);
+      this.surfaceFbo = null;
+      this.surfaceFboTex = null;
+      this.bakedSurfaceSize = 0;
+      this.fboSupported = false;
+      return false;
+    }
+
+    this.bakedSurfaceSize = bakeSize;
+    this.bakedSurfaceVersion = -1;
+    return true;
+  }
+
+  bindQuadAndTexture(program, posAttrib, texture) {
+    const gl = this.gl;
+    gl.useProgram(program);
+    gl.bindBuffer(gl.ARRAY_BUFFER, this.quadBuffer);
+    gl.enableVertexAttribArray(posAttrib);
+    gl.vertexAttribPointer(posAttrib, 2, gl.FLOAT, false, 0, 0);
+    gl.activeTexture(gl.TEXTURE0);
+    gl.bindTexture(gl.TEXTURE_2D, texture);
+  }
+
+  applyThemeAndLightUniforms(u, activeTheme, lightRig, ySign) {
+    const gl = this.gl;
+    gl.uniform1f(u.uBgMode, activeTheme.bgMode === 'diagonal' ? 1.0 : 0.0);
+    gl.uniform3fv(u.uBgInner, hexToRgb01(activeTheme.bgInner));
+    gl.uniform3fv(u.uBgMid, hexToRgb01(activeTheme.bgMid || activeTheme.bgOuter));
+    gl.uniform3fv(u.uBgOuter, hexToRgb01(activeTheme.bgOuter));
+    gl.uniform3fv(u.uHaloColor, rgb255To01(activeTheme.haloColor));
+    gl.uniform1f(u.uHaloStrength, finiteOr(activeTheme.haloStrength, 0.05));
+
+    gl.uniform3fv(u.uIceBase, rgb255To01(activeTheme.iceBase));
+    gl.uniform3fv(u.uIceMid, rgb255To01(activeTheme.iceMid));
+    gl.uniform3fv(u.uIceBright, rgb255To01(activeTheme.iceBright));
+    gl.uniform3fv(u.uDarkRefractTint, rgb255To01(activeTheme.darkRefractTint || [5, 14, 48]));
+    gl.uniform3fv(u.uGrooveShadow, rgb255To01(activeTheme.grooveShadow));
+    gl.uniform1f(u.uRefractStrength, finiteOr(activeTheme.refractStrength, 1.0));
+    gl.uniform1f(u.uBevelShadowStrength, finiteOr(activeTheme.bevelShadowStrength, 0.6));
+
+    // 3D(ySign=-1)はWebGLの+Y上向きへ反転、2D(ySign=+1)はCPU版と同じ+Y下向き座標系を維持
+    gl.uniform3f(u.uL1, lightRig.l1x, ySign * lightRig.l1y, lightRig.l1z);
+    gl.uniform3f(u.uH1, lightRig.h1x, ySign * lightRig.h1y, lightRig.h1z);
+    gl.uniform3f(u.uL2, lightRig.l2x, ySign * lightRig.l2y, lightRig.l2z);
+    gl.uniform3f(u.uH2, lightRig.h2x, ySign * lightRig.h2y, lightRig.h2z);
+    gl.uniform2f(u.uEnvKey, lightRig.envKeyX, ySign * lightRig.envKeyY);
+    gl.uniform2f(u.uEnvFill, lightRig.envFillX, ySign * lightRig.envFillY);
+    gl.uniform1f(u.uEnvShift, lightRig.envShift);
+  }
+
+  prepareGlCanvasSize(requestedSize) {
+    const safeSize = computeSafeExportSize(requestedSize, this.getDeviceLimits());
     if (this.glCanvas.width !== safeSize || this.glCanvas.height !== safeSize) {
       this.glCanvas.width = safeSize;
       this.glCanvas.height = safeSize;
     }
-
-    if (!this.uploadSurfaceTexture(surfaceData)) return false;
-
-    const activeTheme = theme || BACKDROP_THEMES[0];
-    const quat = poseSnapshot?.quat || this.quat;
-    const lightAzimuth = finiteOr(poseSnapshot?.lightAzimuth, this.lightAzimuth);
-    const lightElevation = finiteOr(poseSnapshot?.lightElevation, this.lightElevation);
-
-    const rot = quatToMat3(quat);
-    const invRot = mat3Transpose(rot);
-    const lightRig = computeLightRig(lightAzimuth, lightElevation);
-
-    const bgInner = hexToRgb01(activeTheme.bgInner);
-    const bgMid = hexToRgb01(activeTheme.bgMid || activeTheme.bgOuter);
-    const bgOuter = hexToRgb01(activeTheme.bgOuter);
-    const haloColor = rgb255To01(activeTheme.haloColor);
-    const iceBase = rgb255To01(activeTheme.iceBase);
-    const iceMid = rgb255To01(activeTheme.iceMid);
-    const iceBright = rgb255To01(activeTheme.iceBright);
-    const darkRefractTint = rgb255To01(activeTheme.darkRefractTint);
-    const grooveShadow = rgb255To01(activeTheme.grooveShadow);
-
-    gl.viewport(0, 0, safeSize, safeSize);
-    gl.useProgram(this.program);
-
-    gl.bindBuffer(gl.ARRAY_BUFFER, this.quadBuffer);
-    gl.enableVertexAttribArray(this.posAttrib);
-    gl.vertexAttribPointer(this.posAttrib, 2, gl.FLOAT, false, 0, 0);
-
-    gl.activeTexture(gl.TEXTURE0);
-    gl.bindTexture(gl.TEXTURE_2D, this.surfaceTex);
-
-    const u = this.uniforms;
-    gl.uniform1i(u.uSurfaceTex, 0);
-    gl.uniform1f(u.uTexel, 2.0 / Math.max(64, surfaceData.size));
-    gl.uniformMatrix3fv(u.uRot, false, rot);
-    gl.uniformMatrix3fv(u.uInvRot, false, invRot);
-
-    gl.uniform1f(u.uBgMode, activeTheme.bgMode === 'diagonal' ? 1.0 : 0.0);
-    gl.uniform3fv(u.uBgInner, bgInner);
-    gl.uniform3fv(u.uBgMid, bgMid);
-    gl.uniform3fv(u.uBgOuter, bgOuter);
-    gl.uniform3fv(u.uHaloColor, haloColor);
-    gl.uniform1f(u.uHaloStrength, finiteOr(activeTheme.haloStrength, 0.05));
-
-    gl.uniform3fv(u.uIceBase, iceBase);
-    gl.uniform3fv(u.uIceMid, iceMid);
-    gl.uniform3fv(u.uIceBright, iceBright);
-    gl.uniform3fv(u.uDarkRefractTint, darkRefractTint);
-    gl.uniform3fv(u.uGrooveShadow, grooveShadow);
-    gl.uniform1f(u.uRefractStrength, finiteOr(activeTheme.refractStrength, 1.0));
-    gl.uniform1f(u.uBevelShadowStrength, finiteOr(activeTheme.bevelShadowStrength, 0.6));
-
-    // WebGLの+Yは上向き、2Dレンダラーの+Yは下向きなのでY成分を反転して光の向きを統一
-    gl.uniform3f(u.uL1, lightRig.l1x, -lightRig.l1y, lightRig.l1z);
-    gl.uniform3f(u.uH1, lightRig.h1x, -lightRig.h1y, lightRig.h1z);
-    gl.uniform3f(u.uL2, lightRig.l2x, -lightRig.l2y, lightRig.l2z);
-    gl.uniform3f(u.uH2, lightRig.h2x, -lightRig.h2y, lightRig.h2z);
-    gl.uniform2f(u.uEnvKey, lightRig.envKeyX, -lightRig.envKeyY);
-    gl.uniform2f(u.uEnvFill, lightRig.envFillX, -lightRig.envFillY);
-    gl.uniform1f(u.uEnvShift, lightRig.envShift);
-
-    const profile = computeCrystal3DProfile(surfaceData.temperature, surfaceData.humidity);
-    const marchSteps = clamp(Math.round(finiteOr(renderOpts?.marchSteps, 144)), 40, 144);
-    gl.uniform1f(u.uHalfThick, profile.halfThick);
-    gl.uniform1f(u.uBaseRatio, profile.baseRatio);
-    gl.uniform1f(u.uTerraceStrength, profile.terraceStrength);
-    gl.uniform1f(u.uBevelK, profile.bevelK);
-    gl.uniform1f(u.uMarchSteps, marchSteps);
-
-    gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
-    return !gl.isContextLost();
+    return safeSize;
   }
 
-  renderToCanvas(targetCanvas, surfaceData, theme, renderOpts = null) {
-    if (!targetCanvas) return false;
-    const cw = Math.max(1, targetCanvas.width || 520);
-    const ch = Math.max(1, targetCanvas.height || 520);
-    const maxRenderSize = clamp(Math.round(finiteOr(renderOpts?.maxRenderSize, 720)), 256, 1024);
-    const renderSize = clamp(Math.max(cw, ch), 256, maxRenderSize);
-    if (!this.drawInternal(renderSize, surfaceData, theme, null, renderOpts)) {
-      return false;
+  presentToCanvas(targetCanvas, cw, ch, smoothingQuality = 'high') {
+    if (this.isDirectCanvas && this.glCanvas === this.displayCanvas) {
+      return true;
     }
     const ctx = targetCanvas.getContext('2d');
     if (!ctx) return false;
     ctx.clearRect(0, 0, cw, ch);
     ctx.imageSmoothingEnabled = true;
-    ctx.imageSmoothingQuality = renderOpts?.smoothingQuality || 'high';
+    ctx.imageSmoothingQuality = smoothingQuality;
     ctx.drawImage(this.glCanvas, 0, 0, cw, ch);
     return true;
   }
 
-  captureThumbnail(surfaceData, theme) {
-    if (!this.drawInternal(280, surfaceData, theme)) {
+  captureGlThumbnail(drawFn) {
+    const thumbRenderSize =
+      this.isDirectCanvas && this.glCanvas && this.glCanvas.width >= 280
+        ? this.glCanvas.width
+        : 280;
+    if (!drawFn(thumbRenderSize)) {
       return null;
     }
     const thumbCanvas = document.createElement('canvas');
@@ -1004,10 +1181,7 @@ export class SnowCrystalRenderer3D {
     return thumbCanvas.toDataURL('image/jpeg', 0.84);
   }
 
-  exportHighResPngBlob(surfaceData, theme, requestedSize = 1400, poseSnapshot = null) {
-    if (!this.ensureContext()) {
-      return Promise.reject(new Error('3D描画コンテキストを初期化できませんでした'));
-    }
+  exportGlCanvasAsPngBlob(requestedSize, drawFn, frameErrorMessage) {
     const prevW = this.glCanvas.width;
     const prevH = this.glCanvas.height;
     const safeSize = computeSafeExportSize(requestedSize, this.getDeviceLimits());
@@ -1021,9 +1195,8 @@ export class SnowCrystalRenderer3D {
     };
 
     try {
-      const ok = this.drawInternal(safeSize, surfaceData, theme, poseSnapshot);
-      if (!ok) {
-        throw new Error('3Dフレームの描画に失敗しました');
+      if (!drawFn(safeSize)) {
+        throw new Error(frameErrorMessage);
       }
       const eCtx = exportCanvas.getContext('2d');
       eCtx.drawImage(this.glCanvas, 0, 0, safeSize, safeSize);
@@ -1058,5 +1231,190 @@ export class SnowCrystalRenderer3D {
         reject(err);
       }
     });
+  }
+
+  bakeSurfaceFromHex(hexData, requestedBakeSize = 512) {
+    if (!this.ensureContext() || !this.fboSupported || !this.programBake) return null;
+    const limits = this.getDeviceLimits();
+    const maxTex = Math.min(limits.maxTextureSize || 4096, limits.maxViewportDim || 4096);
+    const bakeSize = requestedBakeSize >= 1024 && maxTex >= 1024 ? 1024 : 512;
+
+    if (!this.uploadHexTexture(hexData)) return null;
+    if (!this.ensureSurfaceFbo(bakeSize)) return null;
+
+    if (this.bakedSurfaceVersion !== hexData.version) {
+      const gl = this.gl;
+      gl.bindFramebuffer(gl.FRAMEBUFFER, this.surfaceFbo);
+      gl.viewport(0, 0, bakeSize, bakeSize);
+      this.bindQuadAndTexture(this.programBake, this.posAttribBake, this.hexTex);
+
+      const u = this.uniformsBake;
+      gl.uniform1i(u.uHexTex, 0);
+      gl.uniform1f(u.uInvHexTexSize, 1.0 / hexData.texSize);
+      gl.uniform1f(u.uMaxCoord, Math.max(1, hexData.stride - 1));
+      gl.uniform1f(u.uSpanHex, hexData.spanHex);
+      gl.uniform1f(u.uActiveHexR, hexData.activeHexR);
+      gl.uniform1f(u.uMaxFrozenRadius, hexData.maxFrozenRadius);
+
+      gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
+      gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+      if (gl.isContextLost()) return null;
+      this.bakedSurfaceVersion = hexData.version;
+    }
+
+    return {
+      bakedTex: this.surfaceFboTex,
+      size: bakeSize,
+      version: hexData.version,
+      temperature: hexData.temperature,
+      humidity: hexData.humidity,
+      activeRadius: hexData.activeRadius,
+      airDistScale: hexData.airDistScale,
+    };
+  }
+
+  drawInternal(size, surfaceData, theme, poseSnapshot = null, renderOpts = null) {
+    if (!this.ensureContext()) return false;
+    const gl = this.gl;
+    const safeSize = this.prepareGlCanvasSize(size);
+
+    const activeSurfaceTex = surfaceData?.bakedTex || this.surfaceTex;
+    if (!surfaceData?.bakedTex && !this.uploadSurfaceTexture(surfaceData)) {
+      return false;
+    }
+
+    const activeTheme = theme || BACKDROP_THEMES[0];
+    const quat = poseSnapshot?.quat || this.quat;
+    const lightAzimuth = finiteOr(poseSnapshot?.lightAzimuth, this.lightAzimuth);
+    const lightElevation = finiteOr(poseSnapshot?.lightElevation, this.lightElevation);
+
+    const rot = quatToMat3(quat);
+    const invRot = mat3Transpose(rot);
+    const lightRig = computeLightRig(lightAzimuth, lightElevation);
+
+    gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+    gl.viewport(0, 0, safeSize, safeSize);
+    this.bindQuadAndTexture(this.program, this.posAttrib, activeSurfaceTex);
+
+    const u = this.uniforms;
+    gl.uniform1i(u.uSurfaceTex, 0);
+    gl.uniform1f(u.uTexel, 2.0 / clamp(surfaceData.size, 64, 520));
+    gl.uniformMatrix3fv(u.uRot, false, rot);
+    gl.uniformMatrix3fv(u.uInvRot, false, invRot);
+    this.applyThemeAndLightUniforms(u, activeTheme, lightRig, -1);
+
+    const profile = computeCrystal3DProfile(surfaceData.temperature, surfaceData.humidity);
+    const marchSteps = clamp(Math.round(finiteOr(renderOpts?.marchSteps, 144)), 40, 144);
+    const activeRadius = clamp(finiteOr(surfaceData.activeRadius, 1.01), 0.12, 1.01);
+    const airDistScale = Math.max(0, finiteOr(surfaceData.airDistScale, 0));
+    gl.uniform1f(u.uHalfThick, profile.halfThick);
+    gl.uniform1f(u.uBaseRatio, profile.baseRatio);
+    gl.uniform1f(u.uTerraceStrength, profile.terraceStrength);
+    gl.uniform1f(u.uBevelK, profile.bevelK);
+    gl.uniform1f(u.uMarchSteps, marchSteps);
+    gl.uniform1f(u.uActiveRadius, activeRadius);
+    gl.uniform1f(u.uAirDistScale, airDistScale);
+
+    gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
+    return !gl.isContextLost();
+  }
+
+  renderToCanvas(targetCanvas, surfaceData, theme, renderOpts = null) {
+    if (!targetCanvas) return false;
+    const cw = Math.max(1, targetCanvas.width || 520);
+    const ch = Math.max(1, targetCanvas.height || 520);
+    const maxRenderSize = clamp(Math.round(finiteOr(renderOpts?.maxRenderSize, 720)), 256, 1024);
+    const renderSize = clamp(Math.max(cw, ch), 256, maxRenderSize);
+    if (!this.drawInternal(renderSize, surfaceData, theme, null, renderOpts)) {
+      return false;
+    }
+    return this.presentToCanvas(targetCanvas, cw, ch, renderOpts?.smoothingQuality || 'high');
+  }
+
+  render3DFromHex(targetCanvas, hexData, theme, renderOpts = null) {
+    const bakeSize = renderOpts?.preferHighResBake ? 1024 : 512;
+    const baked = this.bakeSurfaceFromHex(hexData, bakeSize);
+    if (!baked) return false;
+    return this.renderToCanvas(targetCanvas, baked, theme, renderOpts);
+  }
+
+  drawInternal2D(size, hexData, theme, pose = null) {
+    if (!this.ensureContext() || !this.program2d || !this.hexTex) return false;
+    const gl = this.gl;
+    const safeSize = this.prepareGlCanvasSize(size);
+    if (!this.uploadHexTexture(hexData)) return false;
+
+    const activeTheme = theme || BACKDROP_THEMES[0];
+    const crystalAngle = finiteOr(pose?.crystalAngle, 0);
+    const lightRig = computeLightRig(
+      finiteOr(pose?.lightAzimuth, 0),
+      finiteOr(pose?.lightElevation, 0)
+    );
+    const shadowDx520 = lightRig.isDefault ? 4 : -lightRig.l1x * 7.2;
+    const shadowDy520 = lightRig.isDefault ? 6 : -lightRig.l1y * 8.6;
+    const normScale = 2.0 / 520.0;
+
+    gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+    gl.viewport(0, 0, safeSize, safeSize);
+    this.bindQuadAndTexture(this.program2d, this.posAttrib2d, this.hexTex);
+
+    const u = this.uniforms2d;
+    gl.uniform1i(u.uHexTex, 0);
+    gl.uniform1f(u.uInvHexTexSize, 1.0 / hexData.texSize);
+    gl.uniform1f(u.uMaxCoord, Math.max(1, hexData.stride - 1));
+    gl.uniform1f(u.uSpanHex, hexData.spanHex);
+    gl.uniform1f(u.uActiveHexR, hexData.activeHexR);
+    gl.uniform1f(u.uInvHaloHex, 1.0 / Math.max(18, hexData.activeHexR));
+    gl.uniform1f(u.uCosC, Math.cos(crystalAngle));
+    gl.uniform1f(u.uSinC, Math.sin(crystalAngle));
+    gl.uniform2f(u.uShadowOffset, shadowDx520 * normScale, shadowDy520 * normScale);
+    gl.uniform3fv(u.uVaporTint, rgb255To01(activeTheme.vaporTint));
+    gl.uniform1f(u.uGlassBaseOpacity, finiteOr(activeTheme.glassBaseOpacity, 0.08));
+    this.applyThemeAndLightUniforms(u, activeTheme, lightRig, 1);
+
+    gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
+    return !gl.isContextLost();
+  }
+
+  render2DToCanvas(targetCanvas, hexData, theme, pose = null, renderOpts = null) {
+    if (!targetCanvas) return false;
+    const cw = Math.max(1, targetCanvas.width || 520);
+    const ch = Math.max(1, targetCanvas.height || 520);
+    const maxRenderSize = clamp(Math.round(finiteOr(renderOpts?.maxRenderSize, 1024)), 256, 1400);
+    const renderSize = clamp(Math.max(cw, ch), 256, maxRenderSize);
+    if (!this.drawInternal2D(renderSize, hexData, theme, pose)) {
+      return false;
+    }
+    return this.presentToCanvas(targetCanvas, cw, ch, 'high');
+  }
+
+  captureThumbnail2D(hexData, theme, pose = null) {
+    return this.captureGlThumbnail((size) => this.drawInternal2D(size, hexData, theme, pose));
+  }
+
+  exportHighResPngBlob2D(hexData, theme, requestedSize = 1400, pose = null) {
+    if (!this.ensureContext() || !this.program2d) {
+      return Promise.reject(new Error('2D GPU描画コンテキストを初期化できませんでした'));
+    }
+    return this.exportGlCanvasAsPngBlob(
+      requestedSize,
+      (safeSize) => this.drawInternal2D(safeSize, hexData, theme, pose),
+      '2D GPUフレームの描画に失敗しました'
+    );
+  }
+
+  captureThumbnail(surfaceData, theme) {
+    return this.captureGlThumbnail((size) => this.drawInternal(size, surfaceData, theme));
+  }
+
+  exportHighResPngBlob(surfaceData, theme, requestedSize = 1400, poseSnapshot = null) {
+    if (!this.ensureContext()) {
+      return Promise.reject(new Error('3D描画コンテキストを初期化できませんでした'));
+    }
+    return this.exportGlCanvasAsPngBlob(
+      requestedSize,
+      (safeSize) => this.drawInternal(safeSize, surfaceData, theme, poseSnapshot),
+      '3Dフレームの描画に失敗しました'
+    );
   }
 }

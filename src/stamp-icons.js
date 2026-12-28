@@ -1,4 +1,4 @@
-import { STAMP_SVG_SHAPES } from './stamps.js?v=20261228-40';
+import { STAMP_SVG_SHAPES } from './stamps.js?v=20261228-41';
 
 const SVG_NS = 'http://www.w3.org/2000/svg';
 

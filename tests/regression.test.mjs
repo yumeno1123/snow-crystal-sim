@@ -3124,3 +3124,248 @@ test('#49 成長完了時の高精細仕上げ描画（静止Retina最大1024px�
   assert.match(mainJs, /const isCompletedSpinOnly = !shouldGrow && shouldSpin && this\.sim\.isComplete;/);
   assert.match(mainJs, /const preferFullSurface = isHighResStill \|\| Boolean\(sim\?\.isComplete\);/);
 });
+
+test('#50 高解像度維持高速化（3D空空間スキップ・GPU直接表示・1/12生データ転送・2D高精細GPU描画）が機能する', async () => {
+  const {
+    SnowCrystalRenderer3D,
+    compute2DGpuQualityConfig,
+    STILL_2D_GPU_QUALITY_CONFIG,
+  } = await import('../src/renderer3d.js');
+  const {
+    FRAGMENT_SHADER_2D_SRC,
+    BAKE_SURFACE_FRAGMENT_SHADER_SRC,
+  } = await import('../src/gpu-shaders.js');
+
+  // 1. 2D GPU品質段階（Tier 0=1024px > Tier 1=768px > Tier 2=560px、静止時1200px）
+  const g0 = compute2DGpuQualityConfig(0);
+  const g1 = compute2DGpuQualityConfig(1);
+  const g2 = compute2DGpuQualityConfig(2);
+  assert.equal(g0.maxRenderSize, 1024);
+  assert.equal(g1.maxRenderSize, 768);
+  assert.equal(g2.maxRenderSize, 560);
+  assert.equal(STILL_2D_GPU_QUALITY_CONFIG.maxRenderSize, 1200);
+  assert.deepEqual(compute2DGpuQualityConfig(-10), g0);
+  assert.deepEqual(compute2DGpuQualityConfig(99), g2);
+
+  // 2. 3D空空間距離場＆有効半径＋1/12生データ16bitエンコード精度検証
+  withMockCanvasDocument(() => {
+    const sim = new SnowCrystalSimulation(64);
+    sim.reset({ temperature: -14.5, humidity: 76, seed: 5050 });
+    sim.step(60);
+
+    const canvas = globalThis.document.createElement('canvas');
+    canvas.width = 240;
+    canvas.height = 240;
+    const renderer = new SnowCrystalRenderer(canvas, 200);
+
+    const earlySurf = renderer.buildSurfaceTextureData(sim, true);
+    assert.ok(earlySurf.activeRadius > 0.12 && earlySurf.activeRadius < 0.7, '序盤は3D有効半径が小さく絞られること');
+    assert.ok(earlySurf.airDistScale > 0, '空空間スキップ係数が正の値で算出されること');
+
+    const earlySurfCached = renderer.buildSurfaceTextureData(sim, true);
+    assert.equal(earlySurfCached.activeRadius, earlySurf.activeRadius);
+    assert.equal(earlySurfCached.airDistScale, earlySurf.airDistScale);
+
+    // 成長完了まで進めて空空間距離のオーバーシュートゼロ・16bit高さ往復精度を確認
+    while (!sim.isComplete) sim.step(20);
+    const fullSurf = renderer.buildSurfaceTextureData(sim, true);
+    assert.ok(fullSurf.activeRadius > earlySurf.activeRadius && fullSurf.activeRadius <= 1.01);
+    let airSkipCount = 0;
+    let iceAlphaViolations = 0;
+    for (let i = 0; i < fullSurf.data.length; i += 4) {
+      if (fullSurf.data[i + 1] > 0) {
+        if (fullSurf.data[i + 3] !== 0) iceAlphaViolations++;
+      } else if (fullSurf.data[i + 3] > 0) {
+        airSkipCount++;
+      }
+    }
+    assert.equal(iceAlphaViolations, 0, '氷ピクセルで空空間ジャンプ値(A)が必ず0であること');
+    assert.ok(airSkipCount > 1000, '氷から離れた空気領域にスキップ距離が格納されること');
+
+    const hex1 = renderer.buildHexTextureData(sim);
+    const hex1Cached = renderer.buildHexTextureData(sim);
+    assert.equal(hex1.version, hex1Cached.version, '同一状態では1/12生データをキャッシュ再利用すること');
+    assert.equal(hex1.texSize & (hex1.texSize - 1), 0, 'テクスチャ幅が2のべき乗であること');
+    assert.ok(hex1.texSize >= sim.stride);
+
+    let maxErr = 0;
+    for (let i = 0; i < sim.cellCount; i++) {
+      const ptr = (sim.rCoords[i] * hex1.texSize + sim.qCoords[i]) * 4;
+      if (sim.attached[i]) {
+        assert.equal(hex1.data[ptr + 3], 255);
+        const decoded =
+          (((hex1.data[ptr] / 255) * 256 + hex1.data[ptr + 1] / 255) / 257) * 3.0 - 1.0;
+        const err = Math.abs(decoded - renderer.heightBuf[i]);
+        if (err > maxErr) maxErr = err;
+      } else {
+        assert.equal(hex1.data[ptr + 3], 0);
+      }
+    }
+    assert.ok(maxErr < 0.0001, `16bit高さ往復誤差が極小であること (${maxErr})`);
+
+    // 3. モックWebGLでGPU直接表示（drawImageコピーゼロ）・1/12テクスチャ転送・FBOベイクキャッシュを検証
+    const glCalls = {
+      drawArrays: 0,
+      texImage2D: 0,
+      texSubImage2D: 0,
+      flipYValues: [],
+      framebufferStatusChecks: 0,
+      deletedResources: 0,
+    };
+    const mockGl = {
+      VERTEX_SHADER: 1,
+      FRAGMENT_SHADER: 2,
+      COMPILE_STATUS: 3,
+      LINK_STATUS: 4,
+      ARRAY_BUFFER: 5,
+      STATIC_DRAW: 6,
+      TEXTURE_2D: 7,
+      TEXTURE0: 8,
+      TEXTURE_WRAP_S: 9,
+      TEXTURE_WRAP_T: 10,
+      TEXTURE_MIN_FILTER: 11,
+      TEXTURE_MAG_FILTER: 12,
+      CLAMP_TO_EDGE: 13,
+      LINEAR: 14,
+      NEAREST: 15,
+      RGBA: 16,
+      UNSIGNED_BYTE: 17,
+      UNPACK_ALIGNMENT: 18,
+      UNPACK_FLIP_Y_WEBGL: 19,
+      FLOAT: 20,
+      TRIANGLE_STRIP: 21,
+      FRAMEBUFFER: 22,
+      COLOR_ATTACHMENT0: 23,
+      FRAMEBUFFER_COMPLETE: 24,
+      MAX_TEXTURE_SIZE: 25,
+      MAX_VIEWPORT_DIMS: 26,
+      MAX_RENDERBUFFER_SIZE: 27,
+      isContextLost: () => false,
+      createShader: () => ({}),
+      shaderSource: () => {},
+      compileShader: () => {},
+      getShaderParameter: () => true,
+      deleteShader: () => {},
+      createProgram: () => ({}),
+      attachShader: () => {},
+      linkProgram: () => {},
+      getProgramParameter: () => true,
+      deleteProgram: () => { glCalls.deletedResources++; },
+      getAttribLocation: () => 0,
+      getUniformLocation: (_p, name) => ({ name }),
+      createBuffer: () => ({}),
+      bindBuffer: () => {},
+      bufferData: () => {},
+      deleteBuffer: () => { glCalls.deletedResources++; },
+      createTexture: () => ({}),
+      bindTexture: () => {},
+      activeTexture: () => {},
+      texParameteri: () => {},
+      deleteTexture: () => { glCalls.deletedResources++; },
+      createFramebuffer: () => ({}),
+      bindFramebuffer: () => {},
+      framebufferTexture2D: () => {},
+      checkFramebufferStatus: () => {
+        glCalls.framebufferStatusChecks++;
+        return 24;
+      },
+      deleteFramebuffer: () => { glCalls.deletedResources++; },
+      pixelStorei: (pname, param) => {
+        if (pname === 19) glCalls.flipYValues.push(param);
+      },
+      texImage2D: () => { glCalls.texImage2D++; },
+      texSubImage2D: () => { glCalls.texSubImage2D++; },
+      getParameter: (p) => (p === 26 ? [4096, 4096] : 4096),
+      viewport: () => {},
+      useProgram: () => {},
+      enableVertexAttribArray: () => {},
+      vertexAttribPointer: () => {},
+      uniform1i: () => {},
+      uniform1f: () => {},
+      uniform2f: () => {},
+      uniform3f: () => {},
+      uniform3fv: () => {},
+      uniformMatrix3fv: () => {},
+      drawArrays: () => { glCalls.drawArrays++; },
+    };
+
+    const glCanvas = {
+      width: 600,
+      height: 600,
+      addEventListener: () => {},
+      getContext: (type) => (type === 'webgl2' || type === 'webgl' ? mockGl : null),
+    };
+    let target2dDrawCalls = 0;
+    const targetCanvas = {
+      width: 800,
+      height: 800,
+      getContext: () => ({
+        clearRect: () => {},
+        drawImage: () => { target2dDrawCalls++; },
+      }),
+    };
+
+    const r3d = new SnowCrystalRenderer3D({ canvas: glCanvas });
+    assert.equal(r3d.supports2DGpu(), true);
+    assert.equal(r3d.supportsHexBake(), true);
+
+    // 2D GPU直接描画：drawImageコピー0回、Retina解像度(800px)で直接描画されること
+    assert.equal(
+      r3d.render2DToCanvas(targetCanvas, hex1, renderer.theme, renderer.getViewPose(), g0),
+      true
+    );
+    assert.equal(target2dDrawCalls, 0, '直接GPU表示時は2DキャンバスへのdrawImageコピーを行わないこと');
+    assert.equal(glCanvas.width, 800);
+    assert.equal(glCalls.flipYValues.at(-1), 0, '1/12生データ転送はUNPACK_FLIP_Y_WEBGL=0で行うこと');
+
+    // 3D GPUベイク描画：初回はFBOベイク＋3D描画の2回drawArrays、同バージョン2回目はベイクをキャッシュ再利用して1回のみ
+    const drawsBefore3D = glCalls.drawArrays;
+    assert.equal(
+      r3d.render3DFromHex(targetCanvas, hex1, renderer.theme, { maxRenderSize: 720, marchSteps: 144, preferHighResBake: true }),
+      true
+    );
+    assert.equal(glCalls.drawArrays - drawsBefore3D, 2);
+    assert.equal(target2dDrawCalls, 0);
+
+    const drawsBeforeSpin = glCalls.drawArrays;
+    assert.equal(
+      r3d.render3DFromHex(targetCanvas, hex1, renderer.theme, { maxRenderSize: 720, marchSteps: 144, preferHighResBake: true }),
+      true
+    );
+    assert.equal(glCalls.drawArrays - drawsBeforeSpin, 1, '回転中（同バージョン）はFBOベイクを再実行しないこと');
+
+    // 状態更新時はtexSubImage2Dで部分転送されること
+    sim.reset({ temperature: -2.5, humidity: 36, seed: 5051 });
+    sim.step(50);
+    const hex2 = renderer.buildHexTextureData(sim);
+    const subBefore = glCalls.texSubImage2D;
+    assert.equal(
+      r3d.render2DToCanvas(targetCanvas, hex2, renderer.theme, renderer.getViewPose(), g0),
+      true
+    );
+    assert.equal(glCalls.texSubImage2D, subBefore + 1, '同サイズ更新時はtexSubImage2Dで軽量転送すること');
+
+    r3d.disposeGlResources();
+    assert.ok(glCalls.deletedResources >= 6, '全GLリソースが確実に破棄されること');
+  });
+
+  // 4. HTML / CSS / JS / GLSL の契約確認
+  const html = fs.readFileSync(path.join(ROOT_DIR, 'index.html'), 'utf8');
+  const css = fs.readFileSync(path.join(ROOT_DIR, 'style.css'), 'utf8');
+  const mainJs = fs.readFileSync(path.join(ROOT_DIR, 'src/main.js'), 'utf8');
+  const renderer3dJs = fs.readFileSync(path.join(ROOT_DIR, 'src/renderer3d.js'), 'utf8');
+
+  assert.match(html, /id="crystal-gl-canvas"[^>]*hidden/);
+  assert.match(css, /\.crystal-gl-canvas\s*\{[^}]*pointer-events:\s*none;/s);
+  assert.match(css, /#crystal-canvas\.is-fading\s*~\s*\.crystal-gl-canvas\s*\{[^}]*opacity:\s*0;/s);
+  assert.match(renderer3dJs, /uniform float uActiveRadius;/);
+  assert.match(renderer3dJs, /uniform float uAirDistScale;/);
+  assert.match(renderer3dJs, /render2DToCanvas\(/);
+  assert.match(renderer3dJs, /render3DFromHex\(/);
+  assert.match(FRAGMENT_SHADER_2D_SRC, /decodeHeight16/);
+  assert.match(BAKE_SURFACE_FRAGMENT_SHADER_SRC, /sampleHexSurface/);
+  assert.match(mainJs, /initGpu2DAcceleration\(/);
+  assert.match(mainJs, /render2DGpuFrame\(/);
+  assert.match(mainJs, /syncGpuRenderOverride\(/);
+  assert.match(mainJs, /exportHighResPngBlob2D\(/);
+});

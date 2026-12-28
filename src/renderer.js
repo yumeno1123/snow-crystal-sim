@@ -1,9 +1,12 @@
-import { BACKDROP_THEMES } from './presets.js?v=20261228-40';
+import { BACKDROP_THEMES } from './presets.js?v=20261228-41';
 
 const TWO_INV_SQRT3 = 2 / Math.sqrt(3);
 const HIST_BINS = 64;
 const DISPLAY_MARGIN_SCALE = 1.07;
 const BEVEL_WIDTH_HEX = 3.2;
+const AIR_DIST_MAX_HEX = 64;
+const AIR_DIST_MARGIN_HEX = 2;
+const SQRT3_HALF = Math.sqrt(3) * 0.5;
 const BLOOM_STRENGTH_DIAGONAL = 0.14;
 const BLOOM_STRENGTH_RADIAL = 0.20;
 const QUALITY_TIER_SCALES = Object.freeze([1.0, 0.72, 0.56]);
@@ -56,8 +59,29 @@ function finiteOr(value, fallback) {
   return typeof value === 'number' && Number.isFinite(value) ? value : fallback;
 }
 
+function nextPow2(value) {
+  let n = 64;
+  const target = Math.max(64, Math.ceil(value));
+  while (n < target) {
+    n <<= 1;
+  }
+  return n;
+}
+
 function normalizeQualityTier(tier = 0) {
   return clamp(Math.round(finiteOr(tier, 0)), 0, QUALITY_TIER_SCALES.length - 1);
+}
+
+function computeAirSkipMetrics(sim) {
+  const spanHex = Math.max(1, (sim.radius - 2) * DISPLAY_MARGIN_SCALE);
+  const maxSafeAirHex = AIR_DIST_MAX_HEX - AIR_DIST_MARGIN_HEX;
+  return {
+    spanHex,
+    maxSafeAirHex,
+    invMaxSafeAirHex: 255 / maxSafeAirHex,
+    activeRadius: clamp((sim.maxFrozenRadius + 10) / spanHex, 0.14, 1.01),
+    airDistScale: (maxSafeAirHex * SQRT3_HALF * 0.82) / spanHex,
+  };
 }
 
 function createBufferSlot(size) {
@@ -369,6 +393,45 @@ function computeEdgeDistance(distBuf, bfsQueue, attached, neighbors, cellCount) 
   }
 }
 
+/**
+ * 未凍結セルから最も近い氷セルまでの六角格子BFS距離を算出する（3D空空間スキップ用）。
+ * 1/12基本領域の7,209セルのみを走査するため0.2ms未満で完了し、空の空間を安全に飛び越えられる。
+ */
+function computeAirDistance(airDistBuf, bfsQueue, attached, neighbors, cellCount) {
+  airDistBuf.fill(AIR_DIST_MAX_HEX);
+  let head = 0;
+  let tail = 0;
+
+  for (let i = 0; i < cellCount; i++) {
+    if (attached[i]) {
+      airDistBuf[i] = 0;
+      continue;
+    }
+    const base = i * 6;
+    for (let d = 0; d < 6; d++) {
+      if (attached[neighbors[base + d]]) {
+        airDistBuf[i] = 1;
+        bfsQueue[tail++] = i;
+        break;
+      }
+    }
+  }
+
+  while (head < tail) {
+    const u = bfsQueue[head++];
+    const nextD = airDistBuf[u] + 1;
+    if (nextD >= AIR_DIST_MAX_HEX) continue;
+    const base = u * 6;
+    for (let d = 0; d < 6; d++) {
+      const v = neighbors[base + d];
+      if (!attached[v] && airDistBuf[v] > nextD) {
+        airDistBuf[v] = nextD;
+        bfsQueue[tail++] = v;
+      }
+    }
+  }
+}
+
 function blurBloomAxis(src, dst, bw, bMinX, bMaxX, bMinY, bMaxY, offset) {
   for (let by = bMinY; by <= bMaxY; by++) {
     const row = by * bw;
@@ -411,13 +474,18 @@ function applySpecularBloom(data, bloomA, bloomB, bw, bh, size, bounds, strength
     for (let px = minX; px <= maxX; px++) {
       const fx = clamp(px * 0.25 - 0.375, 0, maxBx);
       const bx0 = Math.floor(fx);
-      const wx = fx - bx0;
-
       const i00 = (row0 + bx0) * 3;
       const i10 = i00 + 3;
       const i01 = (row1 + bx0) * 3;
       const i11 = i01 + 3;
+      if (
+        bloomA[i00 + 2] + bloomA[i10 + 2] + bloomA[i01 + 2] + bloomA[i11 + 2] < 0.35 &&
+        bloomA[i00] + bloomA[i10] + bloomA[i01] + bloomA[i11] < 0.35
+      ) {
+        continue;
+      }
 
+      const wx = fx - bx0;
       const w00 = (1 - wx) * (1 - wy);
       const w10 = wx * (1 - wy);
       const w01 = (1 - wx) * wy;
@@ -825,6 +893,7 @@ export class SnowCrystalRenderer {
     this.smoothBufB = null;
     this.medSmoothBuf = null;
     this.edgeDistBuf = null;
+    this.airDistBuf = null;
     this.bfsQueue = null;
     this.freshnessBuf = null;
 
@@ -841,6 +910,13 @@ export class SnowCrystalRenderer {
 
     this.surfaceTexCacheKey = '';
     this.surfaceTexVersion = 0;
+    this.surfaceTexActiveRadius = 1.01;
+    this.surfaceTexAirDistScale = 0;
+    this.hexTexData = null;
+    this.hexTexSize = 0;
+    this.hexTexCacheKey = '';
+    this.hexTexVersion = 0;
+    this.hexTexMeta = null;
     this.renderOverride = null;
     this.lastRenderedHighRes = false;
 
@@ -985,6 +1061,7 @@ export class SnowCrystalRenderer {
       this.smoothBufB = new Float32Array(n);
       this.medSmoothBuf = new Float32Array(n);
       this.edgeDistBuf = new Float32Array(n);
+      this.airDistBuf = new Uint8Array(n);
       this.bfsQueue = new Int32Array(n);
       this.freshnessBuf = new Float32Array(n);
     }
@@ -1073,6 +1150,8 @@ export class SnowCrystalRenderer {
 
     // 1. 外周からの厳密な六角格子距離場（60度・120度の角を丸めず鋭い切子面を形成）
     computeEdgeDistance(this.edgeDistBuf, this.bfsQueue, attached, neighbors, n);
+    // 1b. 未凍結空間から最寄り氷セルまでの安全距離場（3Dレイマーチの空空間スキップ用）
+    computeAirDistance(this.airDistBuf, this.bfsQueue, attached, neighbors, n);
 
     // 2. 2段階の平滑化：中スケール（1パスのみで鋭い六角稜線を維持）と大スケール（広域の厚み）
     const medSrc = smoothFrozenHeights(this.smoothBufA, this.smoothBufB, attached, neighbors, n, 1);
@@ -1475,6 +1554,92 @@ export class SnowCrystalRenderer {
   }
 
   /**
+   * 1/12六角格子（0 <= r <= q）の生データを極小のパワーオブ2 RGBA8 テクスチャへパックして返す。
+   * - 凍結セル (A=255): R/G=16bit精度の高さ, B=鮮度
+   * - 未凍結セル (A=0): R=水蒸気密度, G=最寄り氷セルまでの安全距離(0..255)
+   * 7,209セルのみを走査するため0.1ms未満で完了し、GPU側で画面実解像度へ直接展開できる。
+   */
+  buildHexTextureData(sim) {
+    const cacheKey = `${sim.radius}|${sim.stepCount}|${sim.frozenCellCount}|${sim.seed}|${sim.temperature}|${sim.humidity}`;
+    if (this.hexTexData && this.hexTexCacheKey === cacheKey && this.hexTexMeta) {
+      return {
+        data: this.hexTexData,
+        ...this.hexTexMeta,
+      };
+    }
+
+    this.ensureCellBuffers(sim);
+    const stride = sim.stride;
+    const texSize = nextPow2(stride);
+    if (!this.hexTexData || this.hexTexSize !== texSize) {
+      this.hexTexData = new Uint8Array(texSize * texSize * 4);
+      this.hexTexSize = texSize;
+    }
+
+    const tex = this.hexTexData;
+    // 有効範囲（stride行×texSize列）を遠方空気（R=0, G=255, B=0, A=0）で初期化
+    const activeBytes = stride * texSize * 4;
+    for (let ptr = 0; ptr < activeBytes; ptr += 4) {
+      tex[ptr] = 0;
+      tex[ptr + 1] = 255;
+      tex[ptr + 2] = 0;
+      tex[ptr + 3] = 0;
+    }
+
+    const n = sim.cellCount;
+    const qCoords = sim.qCoords;
+    const rCoords = sim.rCoords;
+    const attached = sim.attached;
+    const vapor = sim.vapor;
+    const heightBuf = this.heightBuf;
+    const freshnessBuf = this.freshnessBuf;
+    const airDistBuf = this.airDistBuf;
+    const { spanHex, invMaxSafeAirHex, activeRadius, airDistScale } = computeAirSkipMetrics(sim);
+    const heightMin = -1.0;
+    const invHeightSpan = 65535 / 3.0;
+
+    for (let i = 0; i < n; i++) {
+      const ptr = (rCoords[i] * texSize + qCoords[i]) * 4;
+      if (attached[i]) {
+        const h16 = clamp(Math.round((heightBuf[i] - heightMin) * invHeightSpan), 0, 65535);
+        tex[ptr] = (h16 >> 8) & 255;
+        tex[ptr + 1] = h16 & 255;
+        tex[ptr + 2] = clamp(Math.round(freshnessBuf[i] * 255), 0, 255);
+        tex[ptr + 3] = 255;
+      } else {
+        const safeHex = airDistBuf[i] - AIR_DIST_MARGIN_HEX;
+        tex[ptr] = clamp(Math.round(clamp(vapor[i], 0, 1) * 255), 0, 255);
+        tex[ptr + 1] = safeHex > 0 ? clamp(Math.round(safeHex * invMaxSafeAirHex), 0, 255) : 0;
+        tex[ptr + 2] = 0;
+        tex[ptr + 3] = 0;
+      }
+    }
+
+    const activeHexR = Math.min(sim.radius - 1, sim.maxFrozenRadius + 10);
+
+    this.hexTexCacheKey = cacheKey;
+    this.hexTexVersion += 1;
+    this.hexTexMeta = {
+      texSize,
+      stride,
+      radius: sim.radius,
+      maxFrozenRadius: sim.maxFrozenRadius,
+      spanHex,
+      activeHexR,
+      activeRadius,
+      airDistScale,
+      version: this.hexTexVersion,
+      temperature: sim.temperature,
+      humidity: sim.humidity,
+    };
+
+    return {
+      data: tex,
+      ...this.hexTexMeta,
+    };
+  }
+
+  /**
    * 3D描画用に結晶の高さ・輪郭マスク・鮮度を RGBA8 テクスチャ配列へパックして返す（同状態はキャッシュ再利用）
    */
   buildSurfaceTextureData(sim, preferFullRes = false) {
@@ -1490,6 +1655,8 @@ export class SnowCrystalRenderer {
         version: this.surfaceTexVersion,
         temperature: sim.temperature,
         humidity: sim.humidity,
+        activeRadius: this.surfaceTexActiveRadius,
+        airDistScale: this.surfaceTexAirDistScale,
       };
     }
 
@@ -1505,6 +1672,7 @@ export class SnowCrystalRenderer {
       const { i0Arr, i1Arr, i2Arr, w0Arr, w1Arr, w2Arr, distHexArr, pxPerHex } = map;
       const heightBuf = this.heightBuf;
       const freshnessBuf = this.freshnessBuf;
+      const airDistBuf = this.airDistBuf;
       const attached = sim.attached;
 
       if (!this.surfaceTexData || this.surfaceTexData.length !== size * size * 4) {
@@ -1515,12 +1683,20 @@ export class SnowCrystalRenderer {
 
       const bounds = computeActiveBounds(sim, size, pxPerHex, 4, 1);
       const { activeHexR, padMinY, padMaxY, padMinX, padMaxX } = bounds;
+      const { invMaxSafeAirHex, activeRadius, airDistScale } = computeAirSkipMetrics(sim);
 
       for (let py = padMinY; py <= padMaxY; py++) {
         const rowBase = py * size;
         for (let px = padMinX; px <= padMaxX; px++) {
           const pIdx = rowBase + px;
-          if (distHexArr[pIdx] > activeHexR) continue;
+          const distHex = distHexArr[pIdx];
+          if (distHex > activeHexR) {
+            const safeHex = distHex - sim.maxFrozenRadius - AIR_DIST_MARGIN_HEX;
+            if (safeHex > 0) {
+              tex[pIdx * 4 + 3] = clamp(Math.round(safeHex * invMaxSafeAirHex), 0, 255);
+            }
+            continue;
+          }
 
           const i0 = i0Arr[pIdx];
           const i1 = i1Arr[pIdx];
@@ -1528,7 +1704,17 @@ export class SnowCrystalRenderer {
           const f0 = i0 >= 0 ? attached[i0] : 0;
           const f1 = i1 >= 0 ? attached[i1] : 0;
           const f2 = i2 >= 0 ? attached[i2] : 0;
-          if ((f0 | f1 | f2) === 0) continue;
+          if ((f0 | f1 | f2) === 0) {
+            const d0 = i0 >= 0 ? airDistBuf[i0] : AIR_DIST_MAX_HEX;
+            const d1 = i1 >= 0 ? airDistBuf[i1] : AIR_DIST_MAX_HEX;
+            const d2 = i2 >= 0 ? airDistBuf[i2] : AIR_DIST_MAX_HEX;
+            const dMin = d0 < d1 ? (d0 < d2 ? d0 : d2) : d1 < d2 ? d1 : d2;
+            const safeHex = dMin - AIR_DIST_MARGIN_HEX;
+            if (safeHex > 0) {
+              tex[pIdx * 4 + 3] = clamp(Math.round(safeHex * invMaxSafeAirHex), 0, 255);
+            }
+            continue;
+          }
 
           const w0 = w0Arr[pIdx];
           const w1 = w1Arr[pIdx];
@@ -1552,18 +1738,22 @@ export class SnowCrystalRenderer {
           tex[ptr] = clamp(Math.round((hVal / 1.38) * 255), 0, 255);
           tex[ptr + 1] = clamp(Math.round(mask * 255), 0, 255);
           tex[ptr + 2] = clamp(Math.round(fVal * 255), 0, 255);
-          tex[ptr + 3] = 255;
+          tex[ptr + 3] = 0;
         }
       }
 
       this.surfaceTexCacheKey = cacheKey;
       this.surfaceTexVersion += 1;
+      this.surfaceTexActiveRadius = activeRadius;
+      this.surfaceTexAirDistScale = airDistScale;
       return {
         data: tex,
         size,
         version: this.surfaceTexVersion,
         temperature: sim.temperature,
         humidity: sim.humidity,
+        activeRadius,
+        airDistScale,
       };
     } finally {
       if (targetSize !== prevSize) {

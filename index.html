@@ -4,7 +4,7 @@
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <title>Snow Crystal Atelier｜雪の結晶シミュレーター</title>
-    <link rel="stylesheet" href="./style.css?v=20261228-40" />
+    <link rel="stylesheet" href="./style.css?v=20261228-41" />
   </head>
   <body>
     <div class="app-shell">
@@ -110,6 +110,14 @@
                 width="600"
                 height="600"
                 aria-label="リアルタイムに成長する雪の結晶（なぞって光と角度を操作、ダブルタップで戻す）"
+              ></canvas>
+              <canvas
+                id="crystal-gl-canvas"
+                class="crystal-gl-canvas"
+                width="600"
+                height="600"
+                aria-hidden="true"
+                hidden
               ></canvas>
               <button
                 id="btn-focus-mode"
@@ -751,6 +759,6 @@
       <button id="toast-undo" type="button" class="toast-undo" hidden>元に戻す</button>
     </div>
 
-    <script type="module" src="./src/main.js?v=20261228-40"></script>
+    <script type="module" src="./src/main.js?v=20261228-41"></script>
   </body>
 </html>
