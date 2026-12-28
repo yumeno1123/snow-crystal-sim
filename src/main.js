@@ -24,12 +24,12 @@ import { ConditionDiagram } from './diagram.js?v=20261228-34';
 import {
   STAMP_STORAGE_KEY,
   STAMP_CATALOG,
-  STAMP_SVG_SHAPES,
   getStampById,
   classifyPresetByCondition,
   classifyCrystalStamp,
   StampBook,
 } from './stamps.js?v=20261228-34';
+import { createStampIconSvg } from './stamp-icons.js?v=20261228-34';
 
 const DEFAULT_3D_QUAT = quatFromEuler(
   DEFAULT_3D_POSE.rotX,
@@ -169,151 +169,20 @@ function syncToggleGroup(buttons, activeValue, dataKey) {
   }
 }
 
-const SVG_NS = 'http://www.w3.org/2000/svg';
-
-function createSvgEl(tag, attrs) {
-  const el = document.createElementNS(SVG_NS, tag);
-  for (const [k, v] of Object.entries(attrs)) {
-    el.setAttribute(k, String(v));
-  }
-  return el;
+function buildPngFilename(exportMeta) {
+  const tempVal = exportMeta.temperature;
+  const signPrefix = tempVal < 0 ? 'm' : '';
+  const tStr = `${signPrefix}${Math.abs(tempVal).toFixed(1).replace('.', 'p')}`;
+  return `snow-crystal_${tStr}C_${exportMeta.humidity}pct_${exportMeta.seed}.png`;
 }
 
-function hexPolygonPoints(cx, cy, r) {
-  const pts = [];
-  for (let i = 0; i < 6; i++) {
-    const rad = ((i * 60 - 90) * Math.PI) / 180;
-    pts.push(`${(cx + r * Math.cos(rad)).toFixed(2)},${(cy + r * Math.sin(rad)).toFixed(2)}`);
-  }
-  return pts.join(' ');
-}
-
-function appendStampBranches(svg, cx, cy, rad, cos, sin, shape) {
-  if (!Array.isArray(shape.branchAt)) return;
-  const bLen = shape.branchLen || 4;
-  for (const d of shape.branchAt) {
-    const bx = cx + d * cos;
-    const by = cy + d * sin;
-    for (const dir of [-1, 1]) {
-      const bRad = rad + (dir * Math.PI) / 3;
-      svg.appendChild(
-        createSvgEl('line', {
-          x1: bx.toFixed(2),
-          y1: by.toFixed(2),
-          x2: (bx + bLen * Math.cos(bRad)).toFixed(2),
-          y2: (by + bLen * Math.sin(bRad)).toFixed(2),
-          stroke: 'currentColor',
-          'stroke-width': 1.2,
-          'stroke-linecap': 'round',
-        })
-      );
-    }
-  }
-}
-
-function appendStampSpokes(svg, shape, cx, cy, strokeW) {
-  const spokeLen = shape.tipHex ? 12.2 : 14.2;
-  for (let i = 0; i < 6; i++) {
-    const rad = ((i * 60 - 90) * Math.PI) / 180;
-    const cos = Math.cos(rad);
-    const sin = Math.sin(rad);
-    svg.appendChild(
-      createSvgEl('line', {
-        x1: cx,
-        y1: cy,
-        x2: (cx + spokeLen * cos).toFixed(2),
-        y2: (cy + spokeLen * sin).toFixed(2),
-        stroke: 'currentColor',
-        'stroke-width': strokeW,
-        'stroke-linecap': 'round',
-      })
-    );
-
-    appendStampBranches(svg, cx, cy, rad, cos, sin, shape);
-
-    if (shape.tipHex) {
-      svg.appendChild(
-        createSvgEl('polygon', {
-          points: hexPolygonPoints(cx + 12.6 * cos, cy + 12.6 * sin, 2.5),
-          fill: 'currentColor',
-          'fill-opacity': 0.22,
-          stroke: 'currentColor',
-          'stroke-width': 1.1,
-        })
-      );
-    }
-
-    if (shape.tipDiamond) {
-      svg.appendChild(
-        createSvgEl('circle', {
-          cx: (cx + 11.4 * cos).toFixed(2),
-          cy: (cy + 11.4 * sin).toFixed(2),
-          r: 1.3,
-          fill: 'currentColor',
-        })
-      );
-    }
-  }
-}
-
-function createStampIconSvg(stampId) {
-  const shape = STAMP_SVG_SHAPES[stampId] || STAMP_SVG_SHAPES.dendrite;
-  const cx = 18;
-  const cy = 18;
-  const svg = createSvgEl('svg', {
-    viewBox: '0 0 36 36',
-    class: 'stamp-icon',
-    'aria-hidden': 'true',
-  });
-  const strokeW = shape.thin ? 1.25 : 1.55;
-
-  if (shape.orbit) {
-    svg.appendChild(
-      createSvgEl('circle', {
-        cx,
-        cy,
-        r: 14.4,
-        fill: 'none',
-        stroke: 'currentColor',
-        'stroke-width': 1.1,
-        'stroke-dasharray': '2.4 2.6',
-        opacity: 0.72,
-      })
-    );
-  }
-
-  for (const rKey of ['hexR', 'innerHexR', 'coreHexR']) {
-    const r = shape[rKey];
-    if (r > 0) {
-      svg.appendChild(
-        createSvgEl('polygon', {
-          points: hexPolygonPoints(cx, cy, r),
-          fill: rKey === 'coreHexR' ? 'currentColor' : 'none',
-          'fill-opacity': rKey === 'coreHexR' ? 0.2 : 0,
-          stroke: 'currentColor',
-          'stroke-width': rKey === 'innerHexR' ? 1.15 : 1.4,
-          'stroke-linejoin': 'round',
-        })
-      );
-    }
-  }
-
-  if (shape.spokes) {
-    appendStampSpokes(svg, shape, cx, cy, strokeW);
-  }
-
-  if (shape.dotR) {
-    svg.appendChild(
-      createSvgEl('circle', {
-        cx,
-        cy,
-        r: shape.dotR,
-        fill: 'currentColor',
-      })
-    );
-  }
-
-  return svg;
+function triggerFileDownload(href, filename) {
+  const link = document.createElement('a');
+  link.download = filename;
+  link.href = href;
+  document.body.appendChild(link);
+  link.click();
+  link.remove();
 }
 
 function setButtonLabel(btn, text) {
@@ -563,6 +432,14 @@ class SnowCrystalApp {
   }
 
   bindEvents() {
+    this.bindPlaybackAndSaveEvents();
+    this.bindViewAndLightEvents();
+    this.bindConditionAndDrawerEvents();
+    this.bindStampAndGalleryEvents();
+    this.bindWindowAndKeyboardEvents();
+  }
+
+  bindPlaybackAndSaveEvents() {
     this.els.playToggleBtn.addEventListener('click', () => this.togglePlay());
     this.els.focusPlayBtn.addEventListener('click', () => this.togglePlay());
 
@@ -584,15 +461,18 @@ class SnowCrystalApp {
     if (this.els.emptySaveBtn) {
       this.els.emptySaveBtn.addEventListener('click', () => this.saveToGallery());
     }
+    this.els.exportPngBtn.addEventListener('click', onExportPng);
+    this.els.focusPngBtn?.addEventListener('click', onExportPng);
+
     this.els.jumpStampsBtn?.addEventListener('click', () => {
       this.els.stampSection?.scrollIntoView({ behavior: 'smooth', block: 'start' });
     });
     this.els.jumpGalleryBtn?.addEventListener('click', () => {
       this.els.gallerySection?.scrollIntoView({ behavior: 'smooth', block: 'start' });
     });
-    this.els.exportPngBtn.addEventListener('click', onExportPng);
-    this.els.focusPngBtn?.addEventListener('click', onExportPng);
+  }
 
+  bindViewAndLightEvents() {
     this.els.focusModeBtn.addEventListener('click', () => this.setFocusMode(true));
     this.els.focusExitBtn.addEventListener('click', () => this.setFocusMode(false));
 
@@ -601,6 +481,7 @@ class SnowCrystalApp {
     this.els.slideshowBtn?.addEventListener('click', () => this.toggleSlideshow());
     this.els.focusSlideshowBtn?.addEventListener('click', () => this.toggleSlideshow());
     this.els.autoSpinBtn?.addEventListener('click', () => this.toggleAutoSpin());
+
     const tiltSupported = isTiltSensorSupported();
     if (this.els.tiltSettingRow) {
       this.els.tiltSettingRow.hidden = !tiltSupported;
@@ -609,75 +490,31 @@ class SnowCrystalApp {
       this.els.tiltSensorBtn.hidden = !tiltSupported;
       this.els.tiltSensorBtn.addEventListener('click', () => this.toggleTiltSensor());
     }
-    if (this.els.presetsDrawer) {
-      this.els.presetsDrawer.addEventListener('toggle', () => {
-        if (this.els.presetsDrawer.open) {
-          this.updateDriftScrollCue();
-        }
-      });
-    }
-    if (this.els.resetPoseBtn) {
-      this.els.resetPoseBtn.addEventListener('click', () => {
-        if (this.isExporting) return;
-        this.handleCanvasDoubleTap();
-      });
-    }
-    if (this.els.lightBarActions) {
-      this.els.lightBarActions.addEventListener('scroll', () => this.updateLightScrollCue(), {
-        passive: true,
-      });
-    }
-    this.bindCanvasLightEvents();
-
-    if (this.els.autoDriftStatus) {
-      this.els.autoDriftStatus.addEventListener('click', () => this.resumeAutoDrift());
-    }
-    if (this.els.autoDriftGroup) {
-      this.els.autoDriftGroup.addEventListener('scroll', () => this.updateDriftScrollCue(), {
-        passive: true,
-      });
-    }
-
-    this.els.randomBtn.addEventListener('click', () => this.startRandomCrystal());
-
-    if (this.els.crystalNameBadge) {
-      this.els.crystalNameBadge.addEventListener('click', () => this.toggleStageTrivia());
-    }
-    if (this.els.stageTriviaCloseBtn) {
-      this.els.stageTriviaCloseBtn.addEventListener('click', () => this.closeStageTrivia());
-    }
-    document.addEventListener('pointerdown', (e) => {
-      const target = e.target;
-      if (this.openSaveMenuKey !== null && !this.isInsideSaveMenu(target)) {
-        this.closeSaveMenus();
-      }
-      if (!this.isStageTriviaOpen) return;
-      if (this.els.stageTriviaCard?.contains(target) || this.els.crystalNameBadge?.contains(target)) {
-        return;
-      }
-      this.closeStageTrivia();
+    this.els.resetPoseBtn?.addEventListener('click', () => {
+      if (this.isExporting) return;
+      this.handleCanvasDoubleTap();
     });
-    if (this.els.openStampBookBtn) {
-      this.els.openStampBookBtn.addEventListener('click', () => {
-        const stampId = this.getCurrentStampId();
-        this.closeStageTrivia();
-        if (this.isFocusMode) {
-          this.setFocusMode(false);
-        }
-        this.selectStamp(stampId);
-        this.els.stampSection?.scrollIntoView({ behavior: 'smooth', block: 'start' });
-      });
-    }
-    if (this.els.stampGrowBtn) {
-      this.els.stampGrowBtn.addEventListener('click', () => {
-        this.growFromStamp(this.selectedStampId);
-      });
-    }
+    this.els.lightBarActions?.addEventListener('scroll', () => this.updateLightScrollCue(), {
+      passive: true,
+    });
+    this.bindCanvasLightEvents();
+  }
+
+  bindConditionAndDrawerEvents() {
+    this.els.presetsDrawer?.addEventListener('toggle', () => {
+      if (this.els.presetsDrawer.open) {
+        this.updateDriftScrollCue();
+      }
+    });
+    this.els.autoDriftStatus?.addEventListener('click', () => this.resumeAutoDrift());
+    this.els.autoDriftGroup?.addEventListener('scroll', () => this.updateDriftScrollCue(), {
+      passive: true,
+    });
+    this.els.randomBtn.addEventListener('click', () => this.startRandomCrystal());
 
     this.els.tempSlider.addEventListener('input', (e) => {
       this.handleConditionInput({ temperature: parseFloat(e.target.value) });
     });
-
     this.els.humiditySlider.addEventListener('input', (e) => {
       this.handleConditionInput({ humidity: parseInt(e.target.value, 10) });
     });
@@ -689,6 +526,23 @@ class SnowCrystalApp {
         this.updateDrawerSummaries();
       });
     }
+  }
+
+  bindStampAndGalleryEvents() {
+    this.els.crystalNameBadge?.addEventListener('click', () => this.toggleStageTrivia());
+    this.els.stageTriviaCloseBtn?.addEventListener('click', () => this.closeStageTrivia());
+    this.els.openStampBookBtn?.addEventListener('click', () => {
+      const stampId = this.getCurrentStampId();
+      this.closeStageTrivia();
+      if (this.isFocusMode) {
+        this.setFocusMode(false);
+      }
+      this.selectStamp(stampId);
+      this.els.stampSection?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    });
+    this.els.stampGrowBtn?.addEventListener('click', () => {
+      this.growFromStamp(this.selectedStampId);
+    });
 
     this.els.toastUndoBtn.addEventListener('click', () => {
       if (!this.lastDeleted) return;
@@ -706,6 +560,20 @@ class SnowCrystalApp {
       } else {
         this.showToast('結晶を図鑑に戻しました');
       }
+    });
+  }
+
+  bindWindowAndKeyboardEvents() {
+    document.addEventListener('pointerdown', (e) => {
+      const target = e.target;
+      if (this.openSaveMenuKey !== null && !this.isInsideSaveMenu(target)) {
+        this.closeSaveMenus();
+      }
+      if (!this.isStageTriviaOpen) return;
+      if (this.els.stageTriviaCard?.contains(target) || this.els.crystalNameBadge?.contains(target)) {
+        return;
+      }
+      this.closeStageTrivia();
     });
 
     window.addEventListener('storage', (e) => {
@@ -750,40 +618,42 @@ class SnowCrystalApp {
       }
     });
 
-    window.addEventListener('keydown', (e) => {
-      if (e.ctrlKey || e.metaKey || e.altKey) {
-        return;
+    window.addEventListener('keydown', (e) => this.handleGlobalKeydown(e));
+  }
+
+  handleGlobalKeydown(e) {
+    if (e.ctrlKey || e.metaKey || e.altKey) {
+      return;
+    }
+    const tag = e.target && e.target.tagName;
+    if (tag && ['INPUT', 'TEXTAREA', 'SELECT'].includes(tag)) {
+      return;
+    }
+    if (e.target && e.target.isContentEditable) {
+      return;
+    }
+    if (e.code === 'Space') {
+      if (tag === 'BUTTON' || tag === 'A' || tag === 'SUMMARY') return;
+      if (e.target && e.target.closest && e.target.closest('summary, [role="button"]')) return;
+      e.preventDefault();
+      if (e.repeat) return;
+      this.togglePlay();
+    } else if (e.key === 'r' || e.key === 'R') {
+      if (e.repeat) return;
+      this.resetCrystal(true);
+    } else if (e.key === 'f' || e.key === 'F') {
+      if (e.repeat) return;
+      this.setFocusMode(!this.isFocusMode);
+    } else if (e.key === 'Escape') {
+      if (e.repeat) return;
+      if (this.openSaveMenuKey !== null) {
+        this.closeSaveMenus();
+      } else if (this.isStageTriviaOpen) {
+        this.closeStageTrivia();
+      } else if (this.isFocusMode) {
+        this.setFocusMode(false);
       }
-      const tag = e.target && e.target.tagName;
-      if (tag && ['INPUT', 'TEXTAREA', 'SELECT'].includes(tag)) {
-        return;
-      }
-      if (e.target && e.target.isContentEditable) {
-        return;
-      }
-      if (e.code === 'Space') {
-        if (tag === 'BUTTON' || tag === 'A' || tag === 'SUMMARY') return;
-        if (e.target && e.target.closest && e.target.closest('summary, [role="button"]')) return;
-        e.preventDefault();
-        if (e.repeat) return;
-        this.togglePlay();
-      } else if (e.key === 'r' || e.key === 'R') {
-        if (e.repeat) return;
-        this.resetCrystal(true);
-      } else if (e.key === 'f' || e.key === 'F') {
-        if (e.repeat) return;
-        this.setFocusMode(!this.isFocusMode);
-      } else if (e.key === 'Escape') {
-        if (e.repeat) return;
-        if (this.openSaveMenuKey !== null) {
-          this.closeSaveMenus();
-        } else if (this.isStageTriviaOpen) {
-          this.closeStageTrivia();
-        } else if (this.isFocusMode) {
-          this.setFocusMode(false);
-        }
-      }
-    });
+    }
   }
 
   resizeCanvas() {
@@ -2212,6 +2082,29 @@ class SnowCrystalApp {
     }
   }
 
+  setExportControlsDisabled(disabled) {
+    const exportButtons = [this.els.exportPngBtn, this.els.focusPngBtn];
+    const saveTriggers = [this.els.saveMenuBtn, this.els.focusSaveMenuBtn];
+    for (const btn of exportButtons) {
+      if (btn) btn.disabled = disabled;
+    }
+    for (const btn of saveTriggers) {
+      if (btn) {
+        btn.disabled = disabled;
+        setButtonLabel(btn, disabled ? '書き出し中…' : '保存');
+      }
+    }
+    if (this.els.toggle3DBtn) {
+      this.els.toggle3DBtn.disabled = disabled;
+    }
+    if (this.els.focus3DBtn) {
+      this.els.focus3DBtn.disabled = disabled;
+    }
+    if (this.els.resetPoseBtn) {
+      this.els.resetPoseBtn.disabled = disabled;
+    }
+  }
+
   exportPng() {
     if (this.isExporting) return;
     this.isExporting = true;
@@ -2230,27 +2123,7 @@ class SnowCrystalApp {
     const exportPose3D = exportIn3D ? this.renderer3d.getPose() : null;
     this.stopLoop();
     this.lastSpinTime = null;
-
-    const exportButtons = [this.els.exportPngBtn, this.els.focusPngBtn];
-    const saveTriggers = [this.els.saveMenuBtn, this.els.focusSaveMenuBtn];
-    for (const btn of exportButtons) {
-      if (btn) btn.disabled = true;
-    }
-    for (const btn of saveTriggers) {
-      if (btn) {
-        btn.disabled = true;
-        setButtonLabel(btn, '書き出し中…');
-      }
-    }
-    if (this.els.toggle3DBtn) {
-      this.els.toggle3DBtn.disabled = true;
-    }
-    if (this.els.focus3DBtn) {
-      this.els.focus3DBtn.disabled = true;
-    }
-    if (this.els.resetPoseBtn) {
-      this.els.resetPoseBtn.disabled = true;
-    }
+    this.setExportControlsDisabled(true);
 
     window.setTimeout(async () => {
       let objectUrl = null;
@@ -2270,22 +2143,10 @@ class SnowCrystalApp {
         } else {
           result = await this.renderer.exportHighResPngBlob(this.sim, 1400, exportPose);
         }
-        const link = document.createElement('a');
-        const tempVal = exportMeta.temperature;
-        const signPrefix = tempVal < 0 ? 'm' : '';
-        const tStr = `${signPrefix}${Math.abs(tempVal).toFixed(1).replace('.', 'p')}`;
-        link.download = `snow-crystal_${tStr}C_${exportMeta.humidity}pct_${exportMeta.seed}.png`;
 
-        if (typeof result === 'string') {
-          link.href = result;
-        } else {
-          objectUrl = URL.createObjectURL(result);
-          link.href = objectUrl;
-        }
-
-        document.body.appendChild(link);
-        link.click();
-        link.remove();
+        const filename = buildPngFilename(exportMeta);
+        const href = typeof result === 'string' ? result : (objectUrl = URL.createObjectURL(result));
+        triggerFileDownload(href, filename);
         this.showToast(
           exportIn3D
             ? `3D高精細PNG画像（${exportedSize}×${exportedSize}）を書き出しました`
@@ -2299,24 +2160,7 @@ class SnowCrystalApp {
           window.setTimeout(() => URL.revokeObjectURL(urlToRevoke), 10000);
         }
         this.isExporting = false;
-        for (const btn of exportButtons) {
-          if (btn) btn.disabled = false;
-        }
-        for (const btn of saveTriggers) {
-          if (btn) {
-            btn.disabled = false;
-            setButtonLabel(btn, '保存');
-          }
-        }
-        if (this.els.toggle3DBtn) {
-          this.els.toggle3DBtn.disabled = false;
-        }
-        if (this.els.focus3DBtn) {
-          this.els.focus3DBtn.disabled = false;
-        }
-        if (this.els.resetPoseBtn) {
-          this.els.resetPoseBtn.disabled = false;
-        }
+        this.setExportControlsDisabled(false);
         this.resizeCanvas();
         if (exportIn3D && this.is3DMode) {
           this.renderer.render(this.sim);
@@ -2445,6 +2289,63 @@ class SnowCrystalApp {
     }
   }
 
+  stepGrowthFrame() {
+    const prevT = this.sim.temperature;
+    const prevH = this.sim.humidity;
+    const prevHistLen = this.sim.conditionHistory.length;
+    this.sim.step(SPEED_STEPS[this.speedKey]);
+    if (
+      this.sim.temperature !== prevT ||
+      this.sim.humidity !== prevH ||
+      this.sim.conditionHistory.length !== prevHistLen
+    ) {
+      if (
+        this.activePresetId !== 'custom' &&
+        this.activePresetId !== 'random' &&
+        this.resolveMatchingPresetId(this.sim.temperature, this.sim.humidity) === 'custom'
+      ) {
+        this.activePresetId = 'custom';
+        this.updateActivePresetUI();
+      }
+      this.syncSlidersFromSim();
+      this.syncDiagram();
+    }
+    if (this.sim.isComplete) {
+      this.updateAutoDriftUI();
+      this.recordCurrentCrystalStamp();
+      this.scheduleSlideshowAdvance(SLIDESHOW_CONFIG.dwellMs);
+    }
+  }
+
+  stepAutoSpinFrame(now) {
+    const dt =
+      this.lastSpinTime === null
+        ? 0.016
+        : Math.min(0.05, Math.max(0, (now - this.lastSpinTime) / 1000));
+    this.lastSpinTime = now;
+    this.spinPhase += dt;
+    if (this.is3DMode && this.renderer3d) {
+      const pose3d = this.renderer3d.getPose();
+      const nextYaw = pose3d.spinYaw + dt * AUTO_SPIN.orbitYawRadPerSec;
+      const nextPitch =
+        DEFAULT_3D_POSE.rotX +
+        Math.sin(this.spinPhase * AUTO_SPIN.orbitPitchFreq) * AUTO_SPIN.orbitPitchAmp;
+      const nextRoll =
+        Math.sin(this.spinPhase * AUTO_SPIN.orbitRollFreq) * AUTO_SPIN.orbitRollAmp;
+      const nextLightAz = pose3d.lightAzimuth + dt * AUTO_SPIN.lightRadPerSec;
+      const nextLightEl =
+        Math.sin(this.spinPhase * AUTO_SPIN.elevationFreq) * AUTO_SPIN.elevationAmp;
+      this.renderer3d.setEulerPose(nextPitch, nextYaw, nextRoll, nextLightAz, nextLightEl);
+    } else {
+      const pose = this.renderer.getViewPose();
+      this.renderer.setViewPose({
+        crystalAngle: pose.crystalAngle + dt * AUTO_SPIN.crystalRadPerSec,
+        lightAzimuth: pose.lightAzimuth + dt * AUTO_SPIN.lightRadPerSec,
+        lightElevation: Math.sin(this.spinPhase * AUTO_SPIN.elevationFreq) * AUTO_SPIN.elevationAmp,
+      });
+    }
+  }
+
   scheduleLoop() {
     if (this.rafId !== null || this.isExporting || document.hidden || !this.needsAnimationLoop()) {
       return;
@@ -2457,60 +2358,10 @@ class SnowCrystalApp {
       if (!shouldGrow && !shouldSpin) return;
 
       if (shouldGrow) {
-        const prevT = this.sim.temperature;
-        const prevH = this.sim.humidity;
-        const prevHistLen = this.sim.conditionHistory.length;
-        this.sim.step(SPEED_STEPS[this.speedKey]);
-        if (
-          this.sim.temperature !== prevT ||
-          this.sim.humidity !== prevH ||
-          this.sim.conditionHistory.length !== prevHistLen
-        ) {
-          if (
-            this.activePresetId !== 'custom' &&
-            this.activePresetId !== 'random' &&
-            this.resolveMatchingPresetId(this.sim.temperature, this.sim.humidity) === 'custom'
-          ) {
-            this.activePresetId = 'custom';
-            this.updateActivePresetUI();
-          }
-          this.syncSlidersFromSim();
-          this.syncDiagram();
-        }
-        if (this.sim.isComplete) {
-          this.updateAutoDriftUI();
-          this.recordCurrentCrystalStamp();
-          this.scheduleSlideshowAdvance(SLIDESHOW_CONFIG.dwellMs);
-        }
+        this.stepGrowthFrame();
       }
-
       if (shouldSpin) {
-        const dt =
-          this.lastSpinTime === null
-            ? 0.016
-            : Math.min(0.05, Math.max(0, (now - this.lastSpinTime) / 1000));
-        this.lastSpinTime = now;
-        this.spinPhase += dt;
-        if (this.is3DMode && this.renderer3d) {
-          const pose3d = this.renderer3d.getPose();
-          const nextYaw = pose3d.spinYaw + dt * AUTO_SPIN.orbitYawRadPerSec;
-          const nextPitch =
-            DEFAULT_3D_POSE.rotX +
-            Math.sin(this.spinPhase * AUTO_SPIN.orbitPitchFreq) * AUTO_SPIN.orbitPitchAmp;
-          const nextRoll =
-            Math.sin(this.spinPhase * AUTO_SPIN.orbitRollFreq) * AUTO_SPIN.orbitRollAmp;
-          const nextLightAz = pose3d.lightAzimuth + dt * AUTO_SPIN.lightRadPerSec;
-          const nextLightEl =
-            Math.sin(this.spinPhase * AUTO_SPIN.elevationFreq) * AUTO_SPIN.elevationAmp;
-          this.renderer3d.setEulerPose(nextPitch, nextYaw, nextRoll, nextLightAz, nextLightEl);
-        } else {
-          const pose = this.renderer.getViewPose();
-          this.renderer.setViewPose({
-            crystalAngle: pose.crystalAngle + dt * AUTO_SPIN.crystalRadPerSec,
-            lightAzimuth: pose.lightAzimuth + dt * AUTO_SPIN.lightRadPerSec,
-            lightElevation: Math.sin(this.spinPhase * AUTO_SPIN.elevationFreq) * AUTO_SPIN.elevationAmp,
-          });
-        }
+        this.stepAutoSpinFrame(now);
       } else {
         this.lastSpinTime = null;
       }

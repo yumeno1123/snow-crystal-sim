@@ -22,6 +22,7 @@ import {
   diagramPointToCondition,
 } from '../src/diagram.js';
 import { STAMP_CATALOG } from '../src/stamps.js';
+import { createStampIconSvg } from '../src/stamp-icons.js';
 
 const ROOT_DIR = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 
@@ -1963,7 +1964,8 @@ test('#40 3D立体プレビュー（2D/3D切替・クォータニオン回転・
   assert.match(css, /body\.focus-mode\s+\.focus-dock\s*\{[^}]*width:\s*max-content;/s);
   assert.match(mainJs, /toggle3DMode\(\)/);
   assert.match(mainJs, /fallbackTo2D\(/);
-  assert.match(mainJs, /this\.els\.toggle3DBtn\.disabled\s*=\s*true;/);
+  assert.match(mainJs, /this\.setExportControlsDisabled\(true\);/);
+  assert.match(mainJs, /this\.els\.toggle3DBtn\.disabled\s*=\s*disabled;/);
   assert.match(mainJs, /this\.renderer3d\.captureThumbnail\(/);
   assert.match(mainJs, /this\.renderer3d\.exportHighResPngBlob\(/);
   assert.match(renderer3dJs, /webglcontextlost/);
@@ -2148,4 +2150,37 @@ test('#43 第2回隠れバグ監査修正（[hidden]適用・全画面保存メ�
   // #9: 3D背景ハロー計算で pow(0.0, 2.2) が発生しないこと
   assert.equal(renderer3dJs.includes('pow(max(0.0, 1.0 - dist * 0.85), 2.2)'), false);
   assert.match(renderer3dJs, /float haloBase\s*=\s*1\.0\s*-\s*dist\s*\*\s*0\.85;\s*if\s*\(haloBase\s*>\s*0\.0\)/);
+});
+
+test('#44 スタンプ用SVGアイコン生成モジュールが全10種と未知IDを安全に描画できる', () => {
+  const createMockDoc = () => ({
+    createElementNS(ns, tag) {
+      return {
+        ns,
+        tag,
+        attrs: {},
+        children: [],
+        setAttribute(k, v) {
+          this.attrs[k] = v;
+        },
+        appendChild(child) {
+          this.children.push(child);
+          return child;
+        },
+      };
+    },
+  });
+
+  const mockDoc = createMockDoc();
+  for (const stamp of STAMP_CATALOG) {
+    const svg = createStampIconSvg(stamp.id, mockDoc);
+    assert.equal(svg.tag, 'svg', `${stamp.id} は svg 要素を返すこと`);
+    assert.equal(svg.attrs.viewBox, '0 0 36 36');
+    assert.equal(svg.attrs.class, 'stamp-icon');
+    assert.ok(svg.children.length > 0, `${stamp.id} に幾何学図形が描画されること`);
+  }
+
+  const fallbackSvg = createStampIconSvg('unknown-stamp-id', mockDoc);
+  assert.equal(fallbackSvg.tag, 'svg');
+  assert.ok(fallbackSvg.children.length > 0);
 });
