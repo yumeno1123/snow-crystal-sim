@@ -379,7 +379,7 @@ export class ConditionDiagram {
           class: 'diagram-preset-hit',
           cx: pt.x.toFixed(2),
           cy: pt.y.toFixed(2),
-          r: 9,
+          r: 15,
         })
       );
 
@@ -430,6 +430,7 @@ export class ConditionDiagram {
   buildHandleLayer() {
     this.handleGroup = createSvgEl('g', { class: 'diagram-handle' });
     this.handleCircles = [
+      createSvgEl('circle', { class: 'diagram-handle-hit', r: 18, cx: 0, cy: 0 }),
       createSvgEl('circle', { class: 'diagram-handle-glow', r: 13, cx: 0, cy: 0 }),
       createSvgEl('circle', { class: 'diagram-handle-ring', r: 7, cx: 0, cy: 0 }),
       createSvgEl('circle', { class: 'diagram-handle-core', r: 3, cx: 0, cy: 0 }),

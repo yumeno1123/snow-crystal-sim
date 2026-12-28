@@ -1,4 +1,4 @@
-import { BACKDROP_THEMES } from './presets.js?v=20261228-13';
+import { BACKDROP_THEMES } from './presets.js?v=20261228-14';
 
 export const STORAGE_KEY = 'snow_crystal_atelier_gallery_v1';
 const SAFE_THUMBNAIL_RE = /^data:image\/(jpeg|png|webp);base64,[A-Za-z0-9+/=]+$/;
@@ -13,6 +13,7 @@ const DEFAULT_HUMIDITY = 84;
 const DEFAULT_SEED = 15084;
 const VALID_THEME_IDS = new Set(BACKDROP_THEMES.map((t) => t.id));
 const DEFAULT_THEME_ID = BACKDROP_THEMES[0].id;
+let nextGallerySeq = 0;
 
 export function isSafeThumbnailUrl(value) {
   return typeof value === 'string' && SAFE_THUMBNAIL_RE.test(value);
@@ -185,7 +186,7 @@ export class CrystalGallery {
     this.load();
 
     const item = sanitizeItem({
-      id: `cry_${Date.now()}_${Math.floor(Math.random() * 1000)}`,
+      id: `cry_${Date.now()}_${++nextGallerySeq}_${Math.floor(Math.random() * 1000)}`,
       createdAt: new Date().toISOString(),
       ...entry,
     });

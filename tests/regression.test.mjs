@@ -1047,3 +1047,41 @@ test('#30 環境マップの予定ルート点線描画と自動変化UI接続�
     globalThis.document = prevDoc;
   }
 });
+
+test('#31 UI/UX改善（当たり判定拡大・鑑賞保存・結晶名・折りたたみ微調整・再開ボタン）が整っている', () => {
+  const html = fs.readFileSync(path.join(ROOT_DIR, 'index.html'), 'utf8');
+  const css = fs.readFileSync(path.join(ROOT_DIR, 'style.css'), 'utf8');
+  const diagramJs = fs.readFileSync(path.join(ROOT_DIR, 'src/diagram.js'), 'utf8');
+  const mainJs = fs.readFileSync(path.join(ROOT_DIR, 'src/main.js'), 'utf8');
+
+  // #1 当たり判定拡大と目盛り視認性
+  assert.match(diagramJs, /class:\s*'diagram-preset-hit'[\s\S]*?r:\s*15/);
+  assert.match(diagramJs, /class:\s*'diagram-handle-hit',\s*r:\s*18/);
+  assert.match(css, /\.diagram-handle\.is-pending\s+\.diagram-handle-glow\s*\{/);
+
+  // #2 自動変化バーの横スクロール目印と1行説明
+  assert.match(html, /id="auto-drift-scroll"/);
+  assert.match(html, /id="auto-drift-desc"/);
+  assert.match(css, /\.auto-drift-scroll\.is-scrollable-right::after/);
+  assert.match(mainJs, /updateDriftScrollCue\(\)/);
+
+  // #3 図鑑削除ボタンをサムネイル上から下部メタ欄へ移動
+  assert.match(css, /\.gallery-del-btn\s*\{[^}]*bottom:\s*9px;/s);
+  assert.doesNotMatch(css, /\.gallery-del-btn\s*\{[^}]*top:\s*6px;/s);
+
+  // #4 鑑賞モードの図鑑保存と結晶名バッジ
+  assert.match(html, /id="focus-btn-save"/);
+  assert.match(html, /id="crystal-name-badge"/);
+  assert.match(mainJs, /focusSaveBtn:/);
+  assert.match(mainJs, /crystalNameBadge:/);
+
+  // #5 微調整スライダーの開閉式とプリセット解説表示
+  assert.match(html, /<details class="fine-tune-details">/);
+  assert.match(html, /id="fine-tune-summary-val"/);
+  assert.match(html, /id="preset-description"/);
+
+  // #6 手動優先中の再開ボタン化とPCショートカット案内
+  assert.match(html, /<button[\s\S]*?id="auto-drift-status"/);
+  assert.match(html, /title="再生・一時停止（Space）"/);
+  assert.match(mainJs, /resumeAutoDrift\(\)/);
+});

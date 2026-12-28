@@ -4,7 +4,7 @@
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <title>Snow Crystal Atelier｜雪の結晶シミュレーター</title>
-    <link rel="stylesheet" href="./style.css?v=20261228-13" />
+    <link rel="stylesheet" href="./style.css?v=20261228-14" />
   </head>
   <body>
     <div class="app-shell">
@@ -21,9 +21,12 @@
           <div class="stage-preview">
             <div class="stage-head">
               <div class="stage-meta">
-                <div class="status-pill" aria-live="polite">
-                  <span id="status-dot" class="status-dot" data-state="growing" aria-hidden="true"></span>
-                  <span id="status-text">成長中 · 0%</span>
+                <div class="stage-status-group">
+                  <div class="status-pill" aria-live="polite">
+                    <span id="status-dot" class="status-dot" data-state="growing" aria-hidden="true"></span>
+                    <span id="status-text">成長中 · 0%</span>
+                  </div>
+                  <span id="crystal-name-badge" class="crystal-name-badge">樹枝状</span>
                 </div>
                 <span id="condition-readout" class="condition-readout">-14.5℃ / 水蒸気 76%</span>
               </div>
@@ -52,10 +55,20 @@
           </div>
 
           <div class="action-bar" role="toolbar" aria-label="結晶の操作">
-            <button id="btn-play-toggle" type="button" class="btn btn-primary">
+            <button
+              id="btn-play-toggle"
+              type="button"
+              class="btn btn-primary"
+              title="再生・一時停止（Space）"
+            >
               一時停止
             </button>
-            <button id="btn-reset" type="button" class="btn btn-secondary">
+            <button
+              id="btn-reset"
+              type="button"
+              class="btn btn-secondary"
+              title="新しく育てる（R）"
+            >
               新しく育てる
             </button>
             <button id="btn-save-gallery" type="button" class="btn btn-secondary">
@@ -64,7 +77,12 @@
             <button id="btn-export-png" type="button" class="btn btn-secondary">
               PNG保存
             </button>
-            <button id="btn-focus-mode" type="button" class="btn btn-ghost">
+            <button
+              id="btn-focus-mode"
+              type="button"
+              class="btn btn-ghost"
+              title="鑑賞モード切替（F）"
+            >
               鑑賞モード
             </button>
           </div>
@@ -90,65 +108,32 @@
             <div class="auto-drift-bar" aria-label="成長に合わせたパラメーター自動変化">
               <div class="auto-drift-head">
                 <span class="auto-drift-label">自動変化（雲の旅）</span>
-                <span id="auto-drift-status" class="auto-drift-status" hidden>手動優先中</span>
+                <button
+                  id="auto-drift-status"
+                  type="button"
+                  class="auto-drift-status"
+                  hidden
+                >
+                  手動優先中 · 再開
+                </button>
               </div>
-              <div
-                id="auto-drift-group"
-                class="auto-drift-chips"
-                role="group"
-                aria-label="自動変化モード"
-              ></div>
+              <div id="auto-drift-scroll" class="auto-drift-scroll">
+                <div
+                  id="auto-drift-group"
+                  class="auto-drift-chips"
+                  role="group"
+                  aria-label="自動変化モード"
+                ></div>
+              </div>
+              <p id="auto-drift-desc" class="auto-drift-desc" hidden></p>
             </div>
 
             <p class="section-hint diagram-hint">
-              なぞって途中で条件変更、ダブルタップでその条件から新しく育てます（2回目を押したままドラッグも可）。名前タップで代表結晶へ移動します。
+              なぞって条件変更・ダブルタップで再生成（長押しドラッグ可）・名前タップで切替
             </p>
           </section>
 
           <section class="control-section sliders-section">
-            <div class="slider-field">
-              <div class="slider-header">
-                <label for="slider-temp" class="slider-label">気温（微調整）</label>
-                <output id="value-temp" for="slider-temp" class="slider-value">-14.5℃</output>
-              </div>
-              <input
-                id="slider-temp"
-                type="range"
-                min="-25"
-                max="-1"
-                step="0.5"
-                value="-14.5"
-                class="range-input"
-              />
-              <div class="slider-scale" aria-hidden="true">
-                <span>−25℃</span>
-                <span>−15℃</span>
-                <span>−1℃</span>
-              </div>
-              <p id="desc-temp" class="slider-desc">王道の樹枝状・扇状星板が最も育つ温度帯</p>
-            </div>
-
-            <div class="slider-field">
-              <div class="slider-header">
-                <label for="slider-humidity" class="slider-label">水蒸気量（微調整）</label>
-                <output id="value-humidity" for="slider-humidity" class="slider-value">76%</output>
-              </div>
-              <input
-                id="slider-humidity"
-                type="range"
-                min="20"
-                max="100"
-                step="1"
-                value="76"
-                class="range-input"
-              />
-              <div class="slider-scale" aria-hidden="true">
-                <span>少なめ (20%)</span>
-                <span>たっぷり (100%)</span>
-              </div>
-              <p id="desc-humidity" class="slider-desc">活発に成長（繊細な樹枝・シダ状の枝分かれ）</p>
-            </div>
-
             <div class="speed-field">
               <span class="slider-label">成長スピード</span>
               <div class="segmented" role="group" aria-label="成長スピード">
@@ -163,6 +148,57 @@
                 </button>
               </div>
             </div>
+
+            <details class="fine-tune-details">
+              <summary class="fine-tune-summary">
+                <span class="fine-tune-summary-label">数値で微調整する</span>
+                <span id="fine-tune-summary-val" class="fine-tune-summary-val">-14.5℃ / 76%</span>
+              </summary>
+              <div class="fine-tune-body">
+                <div class="slider-field">
+                  <div class="slider-header">
+                    <label for="slider-temp" class="slider-label">気温（微調整）</label>
+                    <output id="value-temp" for="slider-temp" class="slider-value">-14.5℃</output>
+                  </div>
+                  <input
+                    id="slider-temp"
+                    type="range"
+                    min="-25"
+                    max="-1"
+                    step="0.5"
+                    value="-14.5"
+                    class="range-input"
+                  />
+                  <div class="slider-scale" aria-hidden="true">
+                    <span>−25℃</span>
+                    <span>−15℃</span>
+                    <span>−1℃</span>
+                  </div>
+                  <p id="desc-temp" class="slider-desc">王道の樹枝状・扇状星板が最も育つ温度帯</p>
+                </div>
+
+                <div class="slider-field">
+                  <div class="slider-header">
+                    <label for="slider-humidity" class="slider-label">水蒸気量（微調整）</label>
+                    <output id="value-humidity" for="slider-humidity" class="slider-value">76%</output>
+                  </div>
+                  <input
+                    id="slider-humidity"
+                    type="range"
+                    min="20"
+                    max="100"
+                    step="1"
+                    value="76"
+                    class="range-input"
+                  />
+                  <div class="slider-scale" aria-hidden="true">
+                    <span>少なめ (20%)</span>
+                    <span>たっぷり (100%)</span>
+                  </div>
+                  <p id="desc-humidity" class="slider-desc">活発に成長（繊細な樹枝・シダ状の枝分かれ）</p>
+                </div>
+              </div>
+            </details>
           </section>
 
           <hr class="section-divider presets-divider" />
@@ -170,6 +206,9 @@
           <section class="control-section presets-section">
             <h2 class="section-title">代表プリセット</h2>
             <div id="preset-list" class="preset-grid" role="group" aria-label="雪の結晶プリセット"></div>
+            <p id="preset-description" class="preset-description">
+              −15℃前後の湿った雲で育つ、鋭い60度の枝分かれが美しい定番の星形結晶です。
+            </p>
           </section>
 
           <hr class="section-divider theme-divider" />
@@ -206,10 +245,32 @@
 
     <!-- 鑑賞モード用フローティングバー -->
     <div class="focus-dock" role="toolbar" aria-label="鑑賞モードの操作">
-      <button id="focus-btn-play" type="button" class="btn btn-primary">一時停止</button>
-      <button id="focus-btn-reset" type="button" class="btn btn-secondary">新しく育てる</button>
+      <button
+        id="focus-btn-play"
+        type="button"
+        class="btn btn-primary"
+        title="再生・一時停止（Space）"
+      >
+        一時停止
+      </button>
+      <button
+        id="focus-btn-reset"
+        type="button"
+        class="btn btn-secondary"
+        title="新しく育てる（R）"
+      >
+        新しく育てる
+      </button>
+      <button id="focus-btn-save" type="button" class="btn btn-secondary">図鑑保存</button>
       <button id="focus-btn-png" type="button" class="btn btn-secondary">PNG保存</button>
-      <button id="focus-btn-exit" type="button" class="btn btn-ghost">鑑賞を終える</button>
+      <button
+        id="focus-btn-exit"
+        type="button"
+        class="btn btn-ghost"
+        title="鑑賞モードを終了（Esc / F）"
+      >
+        鑑賞を終える
+      </button>
     </div>
 
     <!-- 通知トースト -->
@@ -218,6 +279,6 @@
       <button id="toast-undo" type="button" class="toast-undo" hidden>元に戻す</button>
     </div>
 
-    <script type="module" src="./src/main.js?v=20261228-13"></script>
+    <script type="module" src="./src/main.js?v=20261228-14"></script>
   </body>
 </html>

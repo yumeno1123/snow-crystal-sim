@@ -8,11 +8,11 @@ import {
   describeHumidity,
   createRandomSeed,
   createRandomCondition,
-} from './presets.js?v=20261228-13';
-import { SnowCrystalSimulation } from './simulation.js?v=20261228-13';
-import { SnowCrystalRenderer } from './renderer.js?v=20261228-13';
-import { CrystalGallery, STORAGE_KEY, isSafeThumbnailUrl } from './gallery.js?v=20261228-13';
-import { ConditionDiagram } from './diagram.js?v=20261228-13';
+} from './presets.js?v=20261228-14';
+import { SnowCrystalSimulation } from './simulation.js?v=20261228-14';
+import { SnowCrystalRenderer } from './renderer.js?v=20261228-14';
+import { CrystalGallery, STORAGE_KEY, isSafeThumbnailUrl } from './gallery.js?v=20261228-14';
+import { ConditionDiagram } from './diagram.js?v=20261228-14';
 
 const SPEED_STEPS = {
   slow: 4,
@@ -61,6 +61,7 @@ class SnowCrystalApp {
     this.bindEvents();
     this.renderGallery();
     this.resizeCanvas();
+    this.updateDriftScrollCue();
     this.renderer.render(this.sim);
     this.updateStatusUI();
     this.scheduleLoop();
@@ -70,6 +71,7 @@ class SnowCrystalApp {
     this.els = {
       statusDot: document.getElementById('status-dot'),
       statusText: document.getElementById('status-text'),
+      crystalNameBadge: document.getElementById('crystal-name-badge'),
       growthMeter: document.getElementById('growth-meter'),
       growthMeterFill: document.getElementById('growth-meter-fill'),
       conditionReadout: document.getElementById('condition-readout'),
@@ -80,15 +82,20 @@ class SnowCrystalApp {
       focusModeBtn: document.getElementById('btn-focus-mode'),
       focusPlayBtn: document.getElementById('focus-btn-play'),
       focusResetBtn: document.getElementById('focus-btn-reset'),
+      focusSaveBtn: document.getElementById('focus-btn-save'),
       focusPngBtn: document.getElementById('focus-btn-png'),
       focusExitBtn: document.getElementById('focus-btn-exit'),
       presetList: document.getElementById('preset-list'),
+      presetDescription: document.getElementById('preset-description'),
       randomBtn: document.getElementById('btn-random'),
       themeGroup: document.getElementById('theme-group'),
       diagramContainer: document.getElementById('condition-diagram'),
       diagramPendingNote: document.getElementById('diagram-pending-note'),
+      autoDriftScroll: document.getElementById('auto-drift-scroll'),
       autoDriftGroup: document.getElementById('auto-drift-group'),
       autoDriftStatus: document.getElementById('auto-drift-status'),
+      autoDriftDesc: document.getElementById('auto-drift-desc'),
+      fineTuneSummaryVal: document.getElementById('fine-tune-summary-val'),
       tempSlider: document.getElementById('slider-temp'),
       tempValue: document.getElementById('value-temp'),
       tempDesc: document.getElementById('desc-temp'),
@@ -170,11 +177,23 @@ class SnowCrystalApp {
     this.els.focusResetBtn.addEventListener('click', () => this.resetCrystal(true));
 
     this.els.saveGalleryBtn.addEventListener('click', () => this.saveToGallery());
+    if (this.els.focusSaveBtn) {
+      this.els.focusSaveBtn.addEventListener('click', () => this.saveToGallery());
+    }
     this.els.exportPngBtn.addEventListener('click', () => this.exportPng());
     this.els.focusPngBtn.addEventListener('click', () => this.exportPng());
 
     this.els.focusModeBtn.addEventListener('click', () => this.setFocusMode(true));
     this.els.focusExitBtn.addEventListener('click', () => this.setFocusMode(false));
+
+    if (this.els.autoDriftStatus) {
+      this.els.autoDriftStatus.addEventListener('click', () => this.resumeAutoDrift());
+    }
+    if (this.els.autoDriftGroup) {
+      this.els.autoDriftGroup.addEventListener('scroll', () => this.updateDriftScrollCue(), {
+        passive: true,
+      });
+    }
 
     this.els.randomBtn.addEventListener('click', () => {
       if (this.isExporting) return;
@@ -227,7 +246,10 @@ class SnowCrystalApp {
       }
     });
 
-    window.addEventListener('resize', () => this.resizeCanvas());
+    window.addEventListener('resize', () => {
+      this.resizeCanvas();
+      this.updateDriftScrollCue();
+    });
 
     window.addEventListener('keydown', (e) => {
       if (e.ctrlKey || e.metaKey || e.altKey) {
@@ -325,6 +347,18 @@ class SnowCrystalApp {
     );
   }
 
+  startWanderSimulation(temperature, humidity) {
+    return this.startSimulation(
+      {
+        temperature,
+        humidity,
+        seed: createRandomSeed(),
+        autoDriftMode: 'wander',
+      },
+      'custom'
+    );
+  }
+
   selectAutoDriftMode(modeId) {
     if (this.isExporting) return;
     const mode = getAutoDriftMode(modeId);
@@ -334,6 +368,7 @@ class SnowCrystalApp {
       this.sim.setAutoDriftMode('off');
       this.updateAutoDriftUI();
       this.syncDiagram();
+      this.updateStatusUI();
       this.showToast('自動変化をオフにしました');
       return;
     }
@@ -345,19 +380,12 @@ class SnowCrystalApp {
           temperature: this.sim.initialTemperature ?? this.sim.temperature,
           humidity: this.sim.initialHumidity ?? this.sim.humidity,
         };
-        started = this.startSimulation(
-          {
-            temperature: base.temperature,
-            humidity: base.humidity,
-            seed: createRandomSeed(),
-            autoDriftMode: 'wander',
-          },
-          'custom'
-        );
+        started = this.startWanderSimulation(base.temperature, base.humidity);
       } else {
         this.sim.setAutoDriftMode('wander');
         this.updateAutoDriftUI();
         this.syncDiagram();
+        this.updateStatusUI();
       }
       if (started) {
         this.showToast('「雲まかせ」で自動変化を開始しました');
@@ -368,6 +396,30 @@ class SnowCrystalApp {
     if (this.startCourseSimulation(mode)) {
       this.showToast(`「${mode.label}」コースで成長を開始しました`);
     }
+  }
+
+  resumeAutoDrift() {
+    if (this.isExporting) return;
+    if (this.autoDriftMode === 'off' || !this.sim.isAutoDriftSuspended) return;
+    if (this.sim.replayQueue.length > 0 && !this.sim.isComplete) return;
+
+    const mode = getAutoDriftMode(this.autoDriftMode);
+    if (mode.id === 'wander') {
+      if (this.startWanderSimulation(this.sim.temperature, this.sim.humidity)) {
+        this.showToast('「雲まかせ」で自動変化を再開しました');
+      }
+      return;
+    }
+    if (this.startCourseSimulation(mode)) {
+      this.showToast(`「${mode.label}」コースを再開しました`);
+    }
+  }
+
+  updateDriftScrollCue() {
+    if (!this.els.autoDriftScroll || !this.els.autoDriftGroup) return;
+    const el = this.els.autoDriftGroup;
+    const hasMoreRight = el.scrollWidth - el.clientWidth - el.scrollLeft > 4;
+    this.els.autoDriftScroll.classList.toggle('is-scrollable-right', hasMoreRight);
   }
 
   startSimulation(conditions, presetId = null) {
@@ -552,15 +604,26 @@ class SnowCrystalApp {
       this.autoDriftMode,
       'driftMode'
     );
-    if (!this.els.autoDriftStatus) return;
+    if (this.els.autoDriftDesc) {
+      const mode = getAutoDriftMode(this.autoDriftMode);
+      const isActive = mode.id !== 'off';
+      this.els.autoDriftDesc.hidden = !isActive;
+      if (isActive) this.els.autoDriftDesc.textContent = mode.description;
+    }
+    const statusBtn = this.els.autoDriftStatus;
+    if (!statusBtn) return;
     if (this.sim.replayQueue.length > 0 && !this.sim.isComplete) {
-      this.els.autoDriftStatus.textContent = '図鑑再現中';
-      this.els.autoDriftStatus.hidden = false;
+      statusBtn.textContent = '図鑑再現中';
+      statusBtn.disabled = true;
+      statusBtn.title = '保存した条件履歴を再現しています';
+      statusBtn.hidden = false;
     } else if (this.autoDriftMode !== 'off' && this.sim.isAutoDriftSuspended) {
-      this.els.autoDriftStatus.textContent = '手動優先中';
-      this.els.autoDriftStatus.hidden = false;
+      statusBtn.textContent = '手動優先中 · 再開';
+      statusBtn.disabled = false;
+      statusBtn.title = 'クリックするとこの自動変化モードで新しく育て直します';
+      statusBtn.hidden = false;
     } else {
-      this.els.autoDriftStatus.hidden = true;
+      statusBtn.hidden = true;
     }
   }
 
@@ -569,6 +632,9 @@ class SnowCrystalApp {
     this.els.tempDesc.textContent = describeTemperature(t);
     this.els.humidityValue.textContent = `${h}%`;
     this.els.humidityDesc.textContent = describeHumidity(h);
+    if (this.els.fineTuneSummaryVal) {
+      this.els.fineTuneSummaryVal.textContent = `${t.toFixed(1)}℃ / ${h}%`;
+    }
   }
 
   updateActivePresetUI() {
@@ -578,6 +644,11 @@ class SnowCrystalApp {
       'presetId'
     );
     this.els.randomBtn.classList.toggle('is-active', this.activePresetId === 'random');
+    if (this.els.presetDescription) {
+      const matched = PRESETS.find((p) => p.id === this.activePresetId);
+      this.els.presetDescription.hidden = !matched;
+      if (matched) this.els.presetDescription.textContent = matched.description;
+    }
   }
 
   updateStatusUI() {
@@ -599,6 +670,9 @@ class SnowCrystalApp {
 
     this.els.statusDot.dataset.state = dotState;
     this.els.statusText.textContent = `${stateLabel} · ${pct}%`;
+    if (this.els.crystalNameBadge) {
+      this.els.crystalNameBadge.textContent = this.getCurrentCrystalName();
+    }
     if (this.els.growthMeter && this.els.growthMeterFill) {
       this.els.growthMeter.dataset.state = dotState;
       this.els.growthMeter.setAttribute('aria-valuenow', String(pct));
@@ -612,7 +686,11 @@ class SnowCrystalApp {
   }
 
   getCurrentCrystalName() {
-    if (this.sim.wasAutoDrifted && !this.sim.isAutoDriftSuspended) {
+    if (
+      this.sim.autoDriftMode !== 'off' &&
+      !this.sim.isAutoDriftSuspended &&
+      this.sim.replayQueue.length === 0
+    ) {
       if (this.sim.autoDriftMode === 'wander') return '雲まかせ結晶';
       const driftMode = getAutoDriftMode(this.sim.autoDriftMode);
       if (driftMode.id !== 'off') return driftMode.label;
@@ -631,6 +709,7 @@ class SnowCrystalApp {
   }
 
   saveToGallery() {
+    if (this.isExporting) return;
     if (this.sim.stepCount < 5) {
       this.showToast('もう少し結晶が育ってから保存してください');
       return;
