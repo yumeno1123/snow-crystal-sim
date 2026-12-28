@@ -1,7 +1,7 @@
-export const DIAGRAM_TEMP_MIN = -25;
-export const DIAGRAM_TEMP_MAX = -1;
-export const DIAGRAM_HUMIDITY_MIN = 20;
-export const DIAGRAM_HUMIDITY_MAX = 100;
+const DIAGRAM_TEMP_MIN = -25;
+const DIAGRAM_TEMP_MAX = -1;
+const DIAGRAM_HUMIDITY_MIN = 20;
+const DIAGRAM_HUMIDITY_MAX = 100;
 
 export const SVG_VIEWBOX = {
   width: 360,

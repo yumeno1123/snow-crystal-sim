@@ -10,13 +10,13 @@ import {
   describeHumidity,
   createRandomSeed,
   createRandomCondition,
-} from './presets.js?v=20261228-42';
-import { SnowCrystalSimulation } from './simulation.js?v=20261228-42';
+} from './presets.js?v=20261229-1';
+import { SnowCrystalSimulation } from './simulation.js?v=20261229-1';
 import {
   SnowCrystalRenderer,
   MAX_LIGHT_ELEVATION,
   mapTiltDeltaToScreen,
-} from './renderer.js?v=20261228-42';
+} from './renderer.js?v=20261229-1';
 import {
   SnowCrystalRenderer3D,
   DEFAULT_3D_POSE,
@@ -26,24 +26,23 @@ import {
   isWebGLSupported,
   compute3DQualityConfig,
   compute2DGpuQualityConfig,
-} from './renderer3d.js?v=20261228-42';
-import { CrystalGallery, STORAGE_KEY } from './gallery.js?v=20261228-42';
-import { ConditionDiagram } from './diagram.js?v=20261228-42';
+} from './renderer3d.js?v=20261229-1';
+import { CrystalGallery, STORAGE_KEY } from './gallery.js?v=20261229-1';
+import { ConditionDiagram } from './diagram.js?v=20261229-1';
 import {
   STAMP_STORAGE_KEY,
   getStampById,
   classifyPresetByCondition,
   classifyCrystalStamp,
   StampBook,
-} from './stamps.js?v=20261228-42';
+} from './stamps.js?v=20261229-1';
 import {
   renderStageTriviaView,
   renderStampBookView,
-  renderStampDetailView,
   renderGalleryView,
-} from './collection-ui.js?v=20261228-42';
-import { IceSoundEngine, SOUND_STORAGE_KEY } from './sound.js?v=20261228-42';
-import { ScreenWakeLockController } from './wake-lock.js?v=20261228-42';
+} from './collection-ui.js?v=20261229-1';
+import { IceSoundEngine, SOUND_STORAGE_KEY } from './sound.js?v=20261229-1';
+import { ScreenWakeLockController } from './wake-lock.js?v=20261229-1';
 
 const DEFAULT_3D_QUAT = quatFromEuler(
   DEFAULT_3D_POSE.rotX,
@@ -1711,18 +1710,17 @@ class SnowCrystalApp {
       ? STILL_3D_QUALITY_CONFIG
       : compute3DQualityConfig(this.renderer.getQualityTier());
     const preferFullSurface = isHighResStill || Boolean(sim?.isComplete);
-    let ok = false;
-    if (this.renderer3d.supportsHexBake()) {
-      const hexData = this.renderer.buildHexTextureData(sim);
-      ok = this.renderer3d.render3DFromHex(this.canvas, hexData, this.renderer.theme, {
-        ...quality,
-        preferHighResBake: preferFullSurface,
-      });
-    }
-    if (!ok) {
-      const surface = this.renderer.buildSurfaceTextureData(sim, preferFullSurface);
-      ok = this.renderer3d.renderToCanvas(this.canvas, surface, this.renderer.theme, quality);
-    }
+    const ok =
+      this.renderer3d.supportsHexBake() &&
+      this.renderer3d.render3DFromHex(
+        this.canvas,
+        this.renderer.buildHexTextureData(sim),
+        this.renderer.theme,
+        {
+          ...quality,
+          preferHighResBake: preferFullSurface,
+        }
+      );
     if (!ok) {
       this.isGpu2DActive = false;
       this.fallbackTo2D(WEBGL_LOST_MSG);
@@ -2001,7 +1999,7 @@ class SnowCrystalApp {
     } else if (this.autoDriftMode !== 'off' && this.sim.isAutoDriftSuspended) {
       statusBtn.textContent = '手動優先中 · 再開';
       statusBtn.disabled = false;
-      statusBtn.title = 'クリックするとこの自動変化モードで新しく育て直します';
+      statusBtn.title = 'クリックするとこの成長コースで新しく育て直します';
       statusBtn.hidden = false;
     } else {
       statusBtn.hidden = true;
@@ -2187,10 +2185,6 @@ class SnowCrystalApp {
     );
   }
 
-  renderStampDetail(stampId) {
-    renderStampDetailView(this.els, this.stampBook, stampId);
-  }
-
   growFromStamp(stampId) {
     if (this.isExporting) return;
     const stamp = getStampById(stampId);
@@ -2258,15 +2252,11 @@ class SnowCrystalApp {
   }
 
   resolveHighRes3DSurface() {
-    if (this.renderer3d?.supportsHexBake()) {
-      const baked = this.renderer3d.bakeSurfaceFromHex(
-        this.renderer.buildHexTextureData(this.sim),
-        1024
-      );
-      if (baked) return baked;
-    }
-    this.renderer.setQualityTier(0);
-    return this.renderer.buildSurfaceTextureData(this.sim, true);
+    if (!this.renderer3d?.supportsHexBake()) return null;
+    return this.renderer3d.bakeSurfaceFromHex(
+      this.renderer.buildHexTextureData(this.sim),
+      1024
+    );
   }
 
   saveToGallery() {
@@ -2404,6 +2394,9 @@ class SnowCrystalApp {
         let exportedSize = 1400;
         if (exportIn3D) {
           const surface = this.resolveHighRes3DSurface();
+          if (!surface) {
+            throw new Error('3D表面データの生成に失敗しました');
+          }
           const res3d = await this.renderer3d.exportHighResPngBlob(
             surface,
             this.renderer.theme,

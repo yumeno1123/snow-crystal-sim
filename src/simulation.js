@@ -1,4 +1,4 @@
-import { getAutoDriftMode } from './presets.js?v=20261228-42';
+import { getAutoDriftMode } from './presets.js?v=20261229-1';
 
 const SQRT3_HALF = Math.sqrt(3) / 2;
 const TEMP_MIN = -25;
@@ -76,7 +76,7 @@ function quantizeHumidity(h) {
   return clamp(Math.round(h), HUMIDITY_MIN, HUMIDITY_MAX, DEFAULT_HUMIDITY);
 }
 
-export function buildWanderWaypoints(startTemp, startHumidity, seed, startProgress = 0) {
+function buildWanderWaypoints(startTemp, startHumidity, seed, startProgress = 0) {
   const rng = mulberry32((seed ^ 0x9e3779b9) >>> 0);
   const p0 = clamp(startProgress, 0, 0.96, 0);
   const span = Math.max(0.04, 1 - p0);
@@ -113,7 +113,7 @@ export function buildWanderWaypoints(startTemp, startHumidity, seed, startProgre
   return waypoints;
 }
 
-export function sampleAutoDriftPath(waypoints, progress) {
+function sampleAutoDriftPath(waypoints, progress) {
   if (!Array.isArray(waypoints) || waypoints.length === 0) {
     return { temperature: DEFAULT_TEMP, humidity: DEFAULT_HUMIDITY };
   }
@@ -159,7 +159,7 @@ export function sampleAutoDriftPath(waypoints, progress) {
  * 擬似液体境界層の凍結・再蒸発（kappa / mu / gamma）により、
  * 直線的な六角ファセット・鋭い60度副枝・内部の筋と年輪を自然に生成する。
  */
-export function computeGrowthParams(temperature, humidity) {
+function computeGrowthParams(temperature, humidity) {
   const t = clamp(temperature, TEMP_MIN, TEMP_MAX, DEFAULT_TEMP);
   const h = clamp(humidity, HUMIDITY_MIN, HUMIDITY_MAX, DEFAULT_HUMIDITY);
   const hNorm = (h - HUMIDITY_MIN) / (HUMIDITY_MAX - HUMIDITY_MIN); // 0..1
@@ -311,13 +311,6 @@ export class SnowCrystalSimulation {
     this.replayIndex = 0;
 
     this.reset({ temperature: this.temperature, humidity: this.humidity, seed: this.seed });
-  }
-
-  /**
-   * 結晶氷の質量配列（テスト・外部参照向けの互換エイリアス）
-   */
-  get mass() {
-    return this.crystalMass;
   }
 
   /**

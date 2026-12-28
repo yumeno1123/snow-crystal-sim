@@ -1,14 +1,14 @@
-import { STAMP_CATALOG, getStampById } from './stamps.js?v=20261228-42';
-import { createStampIconSvg } from './stamp-icons.js?v=20261228-42';
-import { isSafeThumbnailUrl } from './gallery.js?v=20261228-42';
+import { STAMP_CATALOG, getStampById } from './stamps.js?v=20261229-1';
+import { createStampIconSvg } from './stamp-icons.js?v=20261229-1';
+import { isSafeThumbnailUrl } from './gallery.js?v=20261229-1';
 
-export function syncStampStatusPill(el, count) {
+function syncStampStatusPill(el, count) {
   if (!el) return;
   el.textContent = count > 0 ? `観測済み · ${count}回` : '未観測';
   el.dataset.collected = count > 0 ? 'true' : 'false';
 }
 
-export function formatStampMark(count) {
+function formatStampMark(count) {
   if (count > 1) return `×${count}`;
   return count === 1 ? '済' : '未';
 }
@@ -20,7 +20,7 @@ export function renderStageTriviaView(els, stamp, count) {
   els.stageTriviaCond.textContent = stamp.conditionText;
 }
 
-export function renderStampDetailView(els, stampBook, stampId) {
+function renderStampDetailView(els, stampBook, stampId) {
   if (!els.stampDetailName) return;
   const stamp = getStampById(stampId);
   const record = stampBook.getRecord(stamp.id);

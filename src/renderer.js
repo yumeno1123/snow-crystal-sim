@@ -1,4 +1,4 @@
-import { BACKDROP_THEMES } from './presets.js?v=20261228-42';
+import { BACKDROP_THEMES } from './presets.js?v=20261229-1';
 
 const TWO_INV_SQRT3 = 2 / Math.sqrt(3);
 const HIST_BINS = 64;
@@ -129,7 +129,6 @@ function createBufferSlot(size) {
     bgCacheThemeId: '',
     pixelMap: null,
     pixelMapRadius: 0,
-    surfaceTexData: null,
   };
 }
 
@@ -903,7 +902,23 @@ export class SnowCrystalRenderer {
     this.baseBufferSize = bufferSize;
     this.qualityTier = 0;
     this.bufferSlots = new Map();
-    this.bufferSize = 0;
+    this.bufferSize = bufferSize;
+    this.activeSlotSize = 0;
+    this.offscreen = null;
+    this.offCtx = null;
+    this.imageData = null;
+    this.heightImg = null;
+    this.maskImg = null;
+    this.freshnessImg = null;
+    this.bloomW = 0;
+    this.bloomH = 0;
+    this.bloomA = null;
+    this.bloomB = null;
+    this.bgCache = null;
+    this.bgCacheSize = 0;
+    this.bgCacheThemeId = '';
+    this.pixelMap = null;
+    this.pixelMapRadius = 0;
 
     this.histBins = new Uint32Array(HIST_BINS);
     this.theme = BACKDROP_THEMES[0];
@@ -929,10 +944,6 @@ export class SnowCrystalRenderer {
     this.lightAzimuth = 0;
     this.lightElevation = 0;
 
-    this.surfaceTexCacheKey = '';
-    this.surfaceTexVersion = 0;
-    this.surfaceTexActiveRadius = 1.01;
-    this.surfaceTexAirDistScale = 0;
     this.hexTexData = null;
     this.hexTexSize = 0;
     this.hexTexCacheKey = '';
@@ -940,8 +951,6 @@ export class SnowCrystalRenderer {
     this.hexTexMeta = null;
     this.renderOverride = null;
     this.lastRenderedHighRes = false;
-
-    this.activateBufferSize(bufferSize);
   }
 
   resolveBufferSizeForTier(tier = 0) {
@@ -953,17 +962,17 @@ export class SnowCrystalRenderer {
   }
 
   activateBufferSize(size) {
-    if (this.bufferSize === size && this.offscreen) {
+    if (this.activeSlotSize === size && this.offscreen) {
+      this.bufferSize = size;
       return;
     }
 
-    const prev = this.bufferSize > 0 ? this.bufferSlots.get(this.bufferSize) : null;
+    const prev = this.activeSlotSize > 0 ? this.bufferSlots.get(this.activeSlotSize) : null;
     if (prev) {
       prev.bgCache = this.bgCache;
       prev.bgCacheThemeId = this.bgCacheThemeId;
       prev.pixelMap = this.pixelMap;
       prev.pixelMapRadius = this.pixelMapRadius;
-      prev.surfaceTexData = this.surfaceTexData;
     }
 
     let slot = this.bufferSlots.get(size);
@@ -972,6 +981,7 @@ export class SnowCrystalRenderer {
       this.bufferSlots.set(size, slot);
     }
 
+    this.activeSlotSize = size;
     this.bufferSize = size;
     this.offscreen = slot.offscreen;
     this.offCtx = slot.offCtx;
@@ -988,7 +998,6 @@ export class SnowCrystalRenderer {
     this.bgCacheThemeId = slot.bgCacheThemeId;
     this.pixelMap = slot.pixelMap;
     this.pixelMapRadius = slot.pixelMapRadius;
-    this.surfaceTexData = slot.surfaceTexData;
   }
 
   setQualityTier(tier = 0) {
@@ -996,7 +1005,7 @@ export class SnowCrystalRenderer {
     const targetSize = this.resolveBufferSizeForTier(safeTier);
     const changed = this.qualityTier !== safeTier || this.bufferSize !== targetSize;
     this.qualityTier = safeTier;
-    this.activateBufferSize(targetSize);
+    this.bufferSize = targetSize;
     return changed;
   }
 
@@ -1290,6 +1299,7 @@ export class SnowCrystalRenderer {
    * ライブ表示用の高速光学レンダリング（3D切子面＋画面空間ガラス研磨＋屈折＆ブルーム）
    */
   renderFast(sim) {
+    this.activateBufferSize(this.bufferSize);
     const size = this.bufferSize;
     const data = this.imageData.data;
     const theme = this.theme;
@@ -1660,129 +1670,6 @@ export class SnowCrystalRenderer {
     };
   }
 
-  /**
-   * 3D描画用に結晶の高さ・輪郭マスク・鮮度を RGBA8 テクスチャ配列へパックして返す（同状態はキャッシュ再利用）
-   */
-  buildSurfaceTextureData(sim, preferFullRes = false) {
-    const targetSize = preferFullRes ? this.baseBufferSize : this.bufferSize;
-    const cacheKey = `${targetSize}|${sim.radius}|${sim.stepCount}|${sim.frozenCellCount}|${sim.seed}|${sim.temperature}|${sim.humidity}`;
-    const targetSlot = this.bufferSlots.get(targetSize);
-    const cachedTex =
-      targetSize === this.bufferSize ? this.surfaceTexData : targetSlot?.surfaceTexData;
-    if (cachedTex && this.surfaceTexCacheKey === cacheKey) {
-      return {
-        data: cachedTex,
-        size: targetSize,
-        version: this.surfaceTexVersion,
-        temperature: sim.temperature,
-        humidity: sim.humidity,
-        activeRadius: this.surfaceTexActiveRadius,
-        airDistScale: this.surfaceTexAirDistScale,
-      };
-    }
-
-    const prevSize = this.bufferSize;
-    if (targetSize !== prevSize) {
-      this.activateBufferSize(targetSize);
-    }
-
-    try {
-      const size = this.bufferSize;
-      this.ensureCellBuffers(sim);
-      const map = this.ensurePixelMap(sim);
-      const { i0Arr, i1Arr, i2Arr, w0Arr, w1Arr, w2Arr, distHexArr, pxPerHex } = map;
-      const heightBuf = this.heightBuf;
-      const freshnessBuf = this.freshnessBuf;
-      const airDistBuf = this.airDistBuf;
-      const attached = sim.attached;
-
-      if (!this.surfaceTexData || this.surfaceTexData.length !== size * size * 4) {
-        this.surfaceTexData = new Uint8Array(size * size * 4);
-      }
-      const tex = this.surfaceTexData;
-      tex.fill(0);
-
-      const bounds = computeActiveBounds(sim, size, pxPerHex, 4, 1);
-      const { activeHexR, padMinY, padMaxY, padMinX, padMaxX } = bounds;
-      const { invMaxSafeAirHex, activeRadius, airDistScale } = computeAirSkipMetrics(sim);
-
-      for (let py = padMinY; py <= padMaxY; py++) {
-        const rowBase = py * size;
-        for (let px = padMinX; px <= padMaxX; px++) {
-          const pIdx = rowBase + px;
-          const distHex = distHexArr[pIdx];
-          if (distHex > activeHexR) {
-            const safeHex = distHex - sim.maxFrozenRadius - AIR_DIST_MARGIN_HEX;
-            if (safeHex > 0) {
-              tex[pIdx * 4 + 3] = clamp(Math.round(safeHex * invMaxSafeAirHex), 0, 255);
-            }
-            continue;
-          }
-
-          const i0 = i0Arr[pIdx];
-          const i1 = i1Arr[pIdx];
-          const i2 = i2Arr[pIdx];
-          const f0 = i0 >= 0 ? attached[i0] : 0;
-          const f1 = i1 >= 0 ? attached[i1] : 0;
-          const f2 = i2 >= 0 ? attached[i2] : 0;
-          if ((f0 | f1 | f2) === 0) {
-            const d0 = i0 >= 0 ? airDistBuf[i0] : AIR_DIST_MAX_HEX;
-            const d1 = i1 >= 0 ? airDistBuf[i1] : AIR_DIST_MAX_HEX;
-            const d2 = i2 >= 0 ? airDistBuf[i2] : AIR_DIST_MAX_HEX;
-            const dMin = d0 < d1 ? (d0 < d2 ? d0 : d2) : d1 < d2 ? d1 : d2;
-            const safeHex = dMin - AIR_DIST_MARGIN_HEX;
-            if (safeHex > 0) {
-              tex[pIdx * 4 + 3] = clamp(Math.round(safeHex * invMaxSafeAirHex), 0, 255);
-            }
-            continue;
-          }
-
-          const w0 = w0Arr[pIdx];
-          const w1 = w1Arr[pIdx];
-          const w2 = w2Arr[pIdx];
-          const mask = (f0 ? w0 : 0) + (f1 ? w1 : 0) + (f2 ? w2 : 0);
-          if (mask <= 0.05) continue;
-
-          const invMask = 1 / mask;
-          const hSum =
-            (f0 ? w0 * heightBuf[i0] : 0) +
-            (f1 ? w1 * heightBuf[i1] : 0) +
-            (f2 ? w2 * heightBuf[i2] : 0);
-          const hVal = hSum * invMask * smoothstep(0.16, 0.55, mask);
-          const frSum =
-            (f0 ? w0 * freshnessBuf[i0] : 0) +
-            (f1 ? w1 * freshnessBuf[i1] : 0) +
-            (f2 ? w2 * freshnessBuf[i2] : 0);
-          const fVal = frSum * invMask;
-
-          const ptr = pIdx * 4;
-          tex[ptr] = clamp(Math.round((hVal / 1.38) * 255), 0, 255);
-          tex[ptr + 1] = clamp(Math.round(mask * 255), 0, 255);
-          tex[ptr + 2] = clamp(Math.round(fVal * 255), 0, 255);
-          tex[ptr + 3] = 0;
-        }
-      }
-
-      this.surfaceTexCacheKey = cacheKey;
-      this.surfaceTexVersion += 1;
-      this.surfaceTexActiveRadius = activeRadius;
-      this.surfaceTexAirDistScale = airDistScale;
-      return {
-        data: tex,
-        size,
-        version: this.surfaceTexVersion,
-        temperature: sim.temperature,
-        humidity: sim.humidity,
-        activeRadius,
-        airDistScale,
-      };
-    } finally {
-      if (targetSize !== prevSize) {
-        this.activateBufferSize(prevSize);
-      }
-    }
-  }
-
   blitToCanvas(source, smoothingQuality = 'high') {
     const cw = this.canvas.width;
     const ch = this.canvas.height;
@@ -1841,9 +1728,9 @@ export class SnowCrystalRenderer {
     tCtx.imageSmoothingEnabled = true;
     tCtx.imageSmoothingQuality = 'high';
     const source =
-      this.lastRenderedHighRes && this.canvas && this.canvas.width > 0
+      (this.lastRenderedHighRes || !this.offscreen) && this.canvas && this.canvas.width > 0
         ? this.canvas
-        : this.offscreen;
+        : this.offscreen || this.canvas;
     tCtx.drawImage(source, 0, 0, 280, 280);
     return thumbCanvas.toDataURL('image/jpeg', 0.84);
   }
@@ -1862,16 +1749,6 @@ export class SnowCrystalRenderer {
       exportCanvas.width = 0;
       exportCanvas.height = 0;
       throw err;
-    }
-  }
-
-  exportHighResPng(sim, size = 1400, pose = null) {
-    const exportCanvas = this.renderExportCanvas(sim, size, pose);
-    try {
-      return exportCanvas.toDataURL('image/png');
-    } finally {
-      exportCanvas.width = 0;
-      exportCanvas.height = 0;
     }
   }
 

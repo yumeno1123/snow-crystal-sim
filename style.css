@@ -292,10 +292,6 @@ input {
   gap: 8px;
 }
 
-.stage-trivia-card[hidden] {
-  display: none;
-}
-
 .stage-trivia-head {
   display: flex;
   align-items: center;
@@ -466,10 +462,6 @@ input {
   height: 100%;
   pointer-events: none;
   transition: opacity 0.35s ease;
-}
-
-.crystal-gl-canvas[hidden] {
-  display: none;
 }
 
 #crystal-canvas.is-fading ~ .crystal-gl-canvas {
@@ -807,10 +799,6 @@ body.focus-mode .canvas-3d-btn {
   gap: 4px;
 }
 
-.save-popover[hidden] {
-  display: none;
-}
-
 .save-menu-item {
   display: flex;
   flex-direction: column;
@@ -878,7 +866,7 @@ body.focus-mode .canvas-3d-btn {
   color: var(--text-muted);
 }
 
-/* 折りたたみ設定ドロワー（R4 案A） */
+/* 折りたたみ設定ドロワー */
 .settings-drawer {
   border-radius: var(--radius-md);
   border: 1px solid var(--border-subtle);
@@ -985,10 +973,6 @@ body.focus-mode .canvas-3d-btn {
   gap: 12px;
   padding-top: 12px;
   border-top: 1px solid var(--border-subtle);
-}
-
-.tilt-setting-row[hidden] {
-  display: none;
 }
 
 .tilt-setting-text {
@@ -1885,7 +1869,7 @@ body.focus-mode .canvas-3d-btn {
   color: #ffb0b0;
 }
 
-/* 鑑賞モード */
+/* 全画面モード */
 .focus-dock {
   display: none;
 }

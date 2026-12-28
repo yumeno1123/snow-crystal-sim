@@ -1,4 +1,4 @@
-import { BACKDROP_THEMES, AUTO_DRIFT_MODES } from './presets.js?v=20261228-42';
+import { BACKDROP_THEMES, AUTO_DRIFT_MODES } from './presets.js?v=20261229-1';
 
 export const STORAGE_KEY = 'snow_crystal_atelier_gallery_v1';
 const SAFE_THUMBNAIL_RE = /^data:image\/(jpeg|png|webp);base64,[A-Za-z0-9+/=]+$/;

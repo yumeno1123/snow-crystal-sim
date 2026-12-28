@@ -4,7 +4,7 @@
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <title>Snow Crystal Atelier｜雪の結晶シミュレーター</title>
-    <link rel="stylesheet" href="./style.css?v=20261228-42" />
+    <link rel="stylesheet" href="./style.css?v=20261229-1" />
   </head>
   <body>
     <div class="app-shell">
@@ -582,7 +582,7 @@
 
         <div id="stamp-grid" class="stamp-grid" role="group" aria-label="観測スタンプ一覧"></div>
 
-        <div id="stamp-detail" class="stamp-detail" aria-live="polite">
+        <div class="stamp-detail" aria-live="polite">
           <div class="stamp-detail-head">
             <div class="stamp-detail-title-group">
               <h3 id="stamp-detail-name" class="stamp-detail-name">樹枝状</h3>
@@ -626,7 +626,7 @@
       </section>
     </div>
 
-    <!-- 全画面（鑑賞モード）用 1段フローティングバー -->
+    <!-- 全画面用 1段フローティングバー -->
     <div class="focus-dock" role="toolbar" aria-label="全画面の操作">
       <button
         id="focus-btn-play"
@@ -675,7 +675,7 @@
         type="button"
         class="btn btn-chip-toggle btn-slideshow-toggle"
         aria-pressed="false"
-        title="連続おまかせ再生を切り替え"
+        title="連続再生を切り替え"
       >
         <span>連続再生</span>
         <span class="toggle-dot" aria-hidden="true"></span>
@@ -759,6 +759,6 @@
       <button id="toast-undo" type="button" class="toast-undo" hidden>元に戻す</button>
     </div>
 
-    <script type="module" src="./src/main.js?v=20261228-42"></script>
+    <script type="module" src="./src/main.js?v=20261229-1"></script>
   </body>
 </html>

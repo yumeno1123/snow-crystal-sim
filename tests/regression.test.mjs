@@ -141,7 +141,7 @@ test('#2b 成長途中の条件変更履歴を保存・リプレイすると完�
   assert.equal(replayed.temperature, original.temperature);
   assert.equal(replayed.humidity, original.humidity);
   assert.equal(replayed.wasModifiedMidGrowth, true);
-  assert.deepEqual(Array.from(replayed.mass), Array.from(original.mass));
+  assert.deepEqual(Array.from(replayed.crystalMass), Array.from(original.crystalMass));
 });
 
 test('#3a NaN/Infinity の不正入力でもシミュレーションが破綻せず成長完了する', () => {
@@ -759,7 +759,7 @@ test('#22 lockInitial時は開始直後の連続ドラッグでも0%へ巻き戻
 
   assert.equal(replayed.stepCount, original.stepCount);
   assert.equal(replayed.frozenCellCount, original.frozenCellCount);
-  assert.deepEqual(Array.from(replayed.mass), Array.from(original.mass));
+  assert.deepEqual(Array.from(replayed.crystalMass), Array.from(original.crystalMass));
 });
 
 test('#23 環境マップの割り込み（lostpointercapture/blur/cancelDrag）後も操作不能にならずEnter長押しも連打しない', () => {
@@ -990,7 +990,7 @@ test('#28 自動変化モード（雲まかせ＆代表3コース）が無操作
 
     assert.equal(replayed.stepCount, sim.stepCount, `${mode.id}: 再現ステップ数が一致すること`);
     assert.equal(replayed.frozenCellCount, sim.frozenCellCount, `${mode.id}: 再現凍結セル数が一致すること`);
-    assert.deepEqual(Array.from(replayed.mass), Array.from(sim.mass), `${mode.id}: 再現氷質量が完全一致すること`);
+    assert.deepEqual(Array.from(replayed.crystalMass), Array.from(sim.crystalMass), `${mode.id}: 再現氷質量が完全一致すること`);
   }
 });
 
@@ -1719,8 +1719,8 @@ test('#38 観測スタンプ帳（全10種）と豆知識・自動押印・例�
   assert.equal(book.getCollectedCount(), 3);
   const offline2 = book.record('cold-plate');
   assert.equal(offline2.ok, true);
-  assert.equal(book.has('fern'), true);
-  assert.equal(book.has('cold-plate'), true);
+  assert.equal(Boolean(book.getRecord('fern')), true);
+  assert.equal(Boolean(book.getRecord('cold-plate')), true);
   assert.equal(book.getCollectedCount(), 4);
 
   // 4. HTML / CSS / main.js 連携の検証
@@ -1922,7 +1922,7 @@ test('#40 3D立体プレビュー（2D/3D切替・クォータニオン回転・
   assert.deepEqual(r3d.getPose().quat, initialPose.quat);
   assert.equal(r3d.getPose().lightAzimuth, DEFAULT_3D_POSE.lightAzimuth);
 
-  // 4. 2Dレンダラーの3D用テクスチャ生成・キャッシュ・再生成クリア・フォールバック委譲
+  // 4. 2DレンダラーのGPU向け1/12格子テクスチャ生成・キャッシュ・再生成クリア・フォールバック委譲
   withMockCanvasDocument(() => {
     const sim = new SnowCrystalSimulation(48);
     sim.reset({ temperature: -14.5, humidity: 76, seed: 4040 });
@@ -1932,32 +1932,33 @@ test('#40 3D立体プレビュー（2D/3D切替・クォータニオン回転・
     canvas.width = 160;
     canvas.height = 160;
     const renderer = new SnowCrystalRenderer(canvas, 140);
-    const tex1 = renderer.buildSurfaceTextureData(sim);
-    const tex1Cached = renderer.buildSurfaceTextureData(sim);
-    assert.equal(tex1.size, 140);
-    assert.equal(tex1.version, tex1Cached.version, '同一状態では3Dテクスチャをキャッシュ再利用すること');
+    const tex1 = renderer.buildHexTextureData(sim);
+    const tex1Cached = renderer.buildHexTextureData(sim);
+    assert.equal(tex1.version, tex1Cached.version, '同一状態では1/12格子データをキャッシュ再利用すること');
     assert.equal(tex1.temperature, -14.5);
     assert.equal(tex1.humidity, 76);
     assert.equal(tex1Cached.temperature, -14.5);
     assert.equal(tex1Cached.humidity, 76);
+    assert.equal(renderer.bufferSlots.size, 0, 'GPU向けデータ生成だけでCPU作業メモリを確保しないこと');
 
-    let nonZeroMask = 0;
-    for (let i = 1; i < tex1.data.length; i += 4) {
-      if (tex1.data[i] > 0) nonZeroMask++;
+    let nonZeroFrozen = 0;
+    for (let i = 3; i < tex1.data.length; i += 4) {
+      if (tex1.data[i] === 255) nonZeroFrozen++;
     }
-    assert.ok(nonZeroMask > 80, `育った結晶の3Dマスクが生成されること (${nonZeroMask}px)`);
+    assert.equal(nonZeroFrozen, sim.frozenCellCount, '育った結晶の氷セルが1/12格子データへ過不足なく格納されること');
+    assert.ok(nonZeroFrozen > 10, `育った結晶の氷セルが1/12格子データに格納されること (${nonZeroFrozen}cells)`);
 
     sim.step(20);
-    const tex2 = renderer.buildSurfaceTextureData(sim);
-    assert.equal(tex2.version, tex1.version + 1, '成長後は3Dテクスチャversionが更新されること');
+    const tex2 = renderer.buildHexTextureData(sim);
+    assert.equal(tex2.version, tex1.version + 1, '成長後は1/12格子データのversionが更新されること');
 
     sim.reset({ temperature: -14.5, humidity: 76, seed: 4041 });
-    const texReset = renderer.buildSurfaceTextureData(sim);
-    let resetMask = 0;
-    for (let i = 1; i < texReset.data.length; i += 4) {
-      if (texReset.data[i] > 0) resetMask++;
+    const texReset = renderer.buildHexTextureData(sim);
+    let resetFrozen = 0;
+    for (let i = 3; i < texReset.data.length; i += 4) {
+      if (texReset.data[i] === 255) resetFrozen++;
     }
-    assert.ok(resetMask < nonZeroMask, '再生成時に前回結晶の3Dマスク残像が残らないこと');
+    assert.ok(resetFrozen < nonZeroFrozen, '再生成時に前回結晶の残像が1/12格子データに残らないこと');
 
     // renderOverride が true なら委譲、false なら2D描画へ安全フォールバックすること
     let overrideCalls = 0;
@@ -2820,7 +2821,7 @@ test('#47 第3回隠れバグ監査修正7件（ON連打無音化防止・OFF直
   assert.match(readme, /サウンド音量/);
 });
 
-test('#45 古いiPad向けパフォーマンス改善（2D/3D自動品質段階・キャッシュ再利用・時間ベース進行・UI差分更新）が機能する', async () => {
+test('#47b 古いiPad向けパフォーマンス改善（2D/3D自動品質段階・キャッシュ再利用・時間ベース進行・UI差分更新）が機能する', async () => {
   const { compute3DQualityConfig } = await import('../src/renderer3d.js');
 
   // 1. 3D品質段階（0:標準高精細 > 1:自動軽量 > 2:自動超軽量）
@@ -2846,14 +2847,18 @@ test('#45 古いiPad向けパフォーマンス改善（2D/3D自動品質段階�
 
     assert.equal(renderer.bufferSize, 520);
     assert.equal(renderer.getQualityTier(), 0);
+    assert.equal(renderer.bufferSlots.size, 0, 'CPU描画前は作業メモリを遅延確保しないこと');
 
-    // Tier 1 / Tier 2 へ段階的に縮小できること
+    // Tier 1 / Tier 2 へ段階的に縮小できること（GPU利用時など未描画の間はバッファ枠を増やさない）
     assert.equal(renderer.setQualityTier(1), true);
     const tier1Size = renderer.bufferSize;
     assert.ok(tier1Size < 520 && tier1Size >= 200, `Tier1サイズが縮小されること (${tier1Size})`);
+    assert.equal(renderer.bufferSlots.size, 0, '品質段階切替だけではCPUバッファを確保しないこと');
+    const hex1 = renderer.buildHexTextureData(sim);
+    assert.equal(renderer.bufferSlots.size, 0, 'GPU向け1/12格子生成だけではCPUバッファを確保しないこと');
+    assert.ok(hex1.version >= 1);
     renderer.renderFast(sim);
-    const texTier1 = renderer.buildSurfaceTextureData(sim);
-    assert.equal(texTier1.size, tier1Size);
+    assert.equal(renderer.bufferSlots.size, 1);
 
     assert.equal(renderer.setQualityTier(2), true);
     const tier2Size = renderer.bufferSize;
@@ -2862,17 +2867,16 @@ test('#45 古いiPad向けパフォーマンス改善（2D/3D自動品質段階�
 
     // 再び Tier 1 へ戻したとき既存のバッファ枠を再利用できること
     const slotCountAfterInit = renderer.bufferSlots.size;
-    assert.equal(slotCountAfterInit, 3);
+    assert.equal(slotCountAfterInit, 2);
     renderer.setQualityTier(1);
-    assert.equal(renderer.bufferSlots.size, 3);
+    renderer.renderFast(sim);
+    assert.equal(renderer.bufferSlots.size, 2);
 
-    // Tier 0 へ戻すとフル解像度（520）に戻り、3Dテクスチャも520へ更新されること
+    // Tier 0 へ戻すとフル解像度（520）に戻って描画できること
     renderer.setQualityTier(0);
     assert.equal(renderer.bufferSize, 520);
-    const texTier0 = renderer.buildSurfaceTextureData(sim);
-    assert.equal(texTier0.size, 520);
-    assert.ok(texTier0.version > texTier1.version, '解像度復帰時に3Dテクスチャが再生成されること');
     renderer.render(sim);
+    assert.equal(renderer.bufferSlots.size, 3);
     assert.equal(renderer.imageData.data[3], 255);
   });
 
@@ -2936,7 +2940,6 @@ test('#48 連続おまかせ中の画面スリープ防止（Wake Lock取得・�
     }),
   });
 
-  assert.equal(ctrl.isSupported(), true);
   assert.equal(await ctrl.setActive(true), true);
   assert.equal(ctrl.isActive(), true);
   assert.equal(requestCount, 1);
@@ -2993,7 +2996,6 @@ test('#48 連続おまかせ中の画面スリープ防止（Wake Lock取得・�
 
   // 3. 非対応環境・拒否エラーでも例外を出さず安全にfalseを返すこと
   const unsupported = new ScreenWakeLockController({ wakeLockProvider: () => null });
-  assert.equal(unsupported.isSupported(), false);
   assert.equal(await unsupported.setActive(true), false);
 
   const rejected = new ScreenWakeLockController({
@@ -3072,13 +3074,12 @@ test('#49 成長完了時の高精細仕上げ描画（静止Retina最大1024px�
     const tier2Size = renderer.bufferSize;
     assert.ok(tier2Size < 520);
 
-    const fullTex1 = renderer.buildSurfaceTextureData(sim, true);
-    assert.equal(fullTex1.size, 520, 'preferFullRes=true で520px表面テクスチャが生成されること');
-    assert.equal(renderer.bufferSize, tier2Size, '生成後も元の軽量bufferSizeが維持されること');
+    const hex1 = renderer.buildHexTextureData(sim);
+    assert.equal(renderer.bufferSize, tier2Size, '1/12格子データ生成後も元の軽量bufferSizeが維持されること');
+    assert.equal(renderer.bufferSlots.size, 0, '1/12格子データ生成でCPU作業メモリを確保しないこと');
 
-    const fullTex2 = renderer.buildSurfaceTextureData(sim, true);
-    assert.equal(fullTex2.size, 520);
-    assert.equal(fullTex2.version, fullTex1.version, '同一状態ではフル解像度テクスチャをキャッシュ再利用すること');
+    const hex2 = renderer.buildHexTextureData(sim);
+    assert.equal(hex2.version, hex1.version, '同一状態では1/12格子データをキャッシュ再利用すること');
 
     // 3. renderHighRes がキャンバス実解像度（768px）で描画し、サムネイルも高精細canvasから取得すること
     renderer.renderHighRes(sim, 1024);
@@ -3158,31 +3159,27 @@ test('#50 高解像度維持高速化（3D空空間スキップ・GPU直接表�
     canvas.height = 240;
     const renderer = new SnowCrystalRenderer(canvas, 200);
 
-    const earlySurf = renderer.buildSurfaceTextureData(sim, true);
-    assert.ok(earlySurf.activeRadius > 0.12 && earlySurf.activeRadius < 0.7, '序盤は3D有効半径が小さく絞られること');
-    assert.ok(earlySurf.airDistScale > 0, '空空間スキップ係数が正の値で算出されること');
+    const earlyHex = renderer.buildHexTextureData(sim);
+    assert.ok(earlyHex.activeRadius > 0.12 && earlyHex.activeRadius < 0.7, '序盤は3D有効半径が小さく絞られること');
+    assert.ok(earlyHex.airDistScale > 0, '空空間スキップ係数が正の値で算出されること');
 
-    const earlySurfCached = renderer.buildSurfaceTextureData(sim, true);
-    assert.equal(earlySurfCached.activeRadius, earlySurf.activeRadius);
-    assert.equal(earlySurfCached.airDistScale, earlySurf.airDistScale);
+    const earlyHexCached = renderer.buildHexTextureData(sim);
+    assert.equal(earlyHexCached.activeRadius, earlyHex.activeRadius);
+    assert.equal(earlyHexCached.airDistScale, earlyHex.airDistScale);
 
-    // 成長完了まで進めて空空間距離のオーバーシュートゼロ・16bit高さ往復精度を確認
+    // 成長完了まで進めて空空間距離と16bit高さ往復精度を確認
     while (!sim.isComplete) sim.step(20);
-    const fullSurf = renderer.buildSurfaceTextureData(sim, true);
-    assert.ok(fullSurf.activeRadius > earlySurf.activeRadius && fullSurf.activeRadius <= 1.01);
+    const hex1 = renderer.buildHexTextureData(sim);
+    assert.ok(hex1.activeRadius > earlyHex.activeRadius && hex1.activeRadius <= 1.01);
     let airSkipCount = 0;
-    let iceAlphaViolations = 0;
-    for (let i = 0; i < fullSurf.data.length; i += 4) {
-      if (fullSurf.data[i + 1] > 0) {
-        if (fullSurf.data[i + 3] !== 0) iceAlphaViolations++;
-      } else if (fullSurf.data[i + 3] > 0) {
+    for (let i = 0; i < sim.cellCount; i++) {
+      const ptr = (sim.rCoords[i] * hex1.texSize + sim.qCoords[i]) * 4;
+      if (!sim.attached[i] && hex1.data[ptr + 1] > 0) {
         airSkipCount++;
       }
     }
-    assert.equal(iceAlphaViolations, 0, '氷ピクセルで空空間ジャンプ値(A)が必ず0であること');
-    assert.ok(airSkipCount > 1000, '氷から離れた空気領域にスキップ距離が格納されること');
+    assert.ok(airSkipCount > 200, '氷から離れた空気セルにスキップ距離が格納されること');
 
-    const hex1 = renderer.buildHexTextureData(sim);
     const hex1Cached = renderer.buildHexTextureData(sim);
     assert.equal(hex1.version, hex1Cached.version, '同一状態では1/12生データをキャッシュ再利用すること');
     assert.equal(hex1.texSize & (hex1.texSize - 1), 0, 'テクスチャ幅が2のべき乗であること');

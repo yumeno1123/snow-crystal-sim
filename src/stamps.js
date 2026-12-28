@@ -1,4 +1,4 @@
-import { PRESETS, AUTO_DRIFT_MODES } from './presets.js?v=20261228-42';
+import { PRESETS, AUTO_DRIFT_MODES } from './presets.js?v=20261229-1';
 
 export const STAMP_STORAGE_KEY = 'snow_crystal_atelier_stamps_v1';
 
@@ -306,10 +306,6 @@ export class StampBook {
 
   getRecord(stampId) {
     return this.records[stampId] || null;
-  }
-
-  has(stampId) {
-    return Boolean(this.records[stampId]);
   }
 
   getCollectedCount() {

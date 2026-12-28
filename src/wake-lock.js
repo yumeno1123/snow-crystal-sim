@@ -20,11 +20,6 @@ export class ScreenWakeLockController {
     this.token = 0;
   }
 
-  isSupported() {
-    const api = this.getWakeLock();
-    return Boolean(api && typeof api.request === 'function');
-  }
-
   isActive() {
     return Boolean(this.sentinel && !this.sentinel.released);
   }
