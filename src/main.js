@@ -10,9 +10,13 @@ import {
   describeHumidity,
   createRandomSeed,
   createRandomCondition,
-} from './presets.js?v=20261228-41';
-import { SnowCrystalSimulation } from './simulation.js?v=20261228-41';
-import { SnowCrystalRenderer, MAX_LIGHT_ELEVATION } from './renderer.js?v=20261228-41';
+} from './presets.js?v=20261228-42';
+import { SnowCrystalSimulation } from './simulation.js?v=20261228-42';
+import {
+  SnowCrystalRenderer,
+  MAX_LIGHT_ELEVATION,
+  mapTiltDeltaToScreen,
+} from './renderer.js?v=20261228-42';
 import {
   SnowCrystalRenderer3D,
   DEFAULT_3D_POSE,
@@ -22,24 +26,24 @@ import {
   isWebGLSupported,
   compute3DQualityConfig,
   compute2DGpuQualityConfig,
-} from './renderer3d.js?v=20261228-41';
-import { CrystalGallery, STORAGE_KEY } from './gallery.js?v=20261228-41';
-import { ConditionDiagram } from './diagram.js?v=20261228-41';
+} from './renderer3d.js?v=20261228-42';
+import { CrystalGallery, STORAGE_KEY } from './gallery.js?v=20261228-42';
+import { ConditionDiagram } from './diagram.js?v=20261228-42';
 import {
   STAMP_STORAGE_KEY,
   getStampById,
   classifyPresetByCondition,
   classifyCrystalStamp,
   StampBook,
-} from './stamps.js?v=20261228-41';
+} from './stamps.js?v=20261228-42';
 import {
   renderStageTriviaView,
   renderStampBookView,
   renderStampDetailView,
   renderGalleryView,
-} from './collection-ui.js?v=20261228-41';
-import { IceSoundEngine, SOUND_STORAGE_KEY } from './sound.js?v=20261228-41';
-import { ScreenWakeLockController } from './wake-lock.js?v=20261228-41';
+} from './collection-ui.js?v=20261228-42';
+import { IceSoundEngine, SOUND_STORAGE_KEY } from './sound.js?v=20261228-42';
+import { ScreenWakeLockController } from './wake-lock.js?v=20261228-42';
 
 const DEFAULT_3D_QUAT = quatFromEuler(
   DEFAULT_3D_POSE.rotX,
@@ -94,6 +98,7 @@ const PLAY_BUTTON_ICONS = {
 const DOUBLE_TAP_WINDOW_MS = 360;
 const DOUBLE_TAP_MAX_DIST = 28;
 const TILT_FALLBACK_TIMEOUT_MS = 1800;
+const EXPORT_URL_REVOKE_MS = 60000;
 const TILT_UNAVAILABLE_MSG =
   'この環境では傾きセンサーを使えません（なぞり操作や自動回転でお楽しみください）';
 const WEBGL_UNAVAILABLE_MSG =
@@ -176,6 +181,18 @@ function computeNextFrameEma(prevEma, workMs, intervalMs) {
 
 function normalizeAngleDeltaDeg(delta) {
   return ((((delta + 180) % 360) + 360) % 360) - 180;
+}
+
+function getScreenOrientationAngle() {
+  if (typeof window === 'undefined') return 0;
+  const screenAngle = window.screen?.orientation?.angle;
+  if (typeof screenAngle === 'number' && Number.isFinite(screenAngle)) {
+    return screenAngle;
+  }
+  if (typeof window.orientation === 'number' && Number.isFinite(window.orientation)) {
+    return window.orientation;
+  }
+  return 0;
 }
 
 function syncToggleButton(btn, active) {
@@ -264,9 +281,12 @@ class SnowCrystalApp {
     this.lastRenderedStageTriviaKey = null;
     this.autoDriftMode = 'off';
     this.isAutoDriftFromRandom = false;
+    this.replayedCourseId = null;
     this.activeThemeId = BACKDROP_THEMES[0].id;
     this.isFocusMode = false;
     this.isExporting = false;
+    this.activeExportObjectUrl = null;
+    this.exportUrlRevokeTimer = null;
     this.pendingConditions = null;
     this.rafId = null;
     this.poseRenderRafId = null;
@@ -664,6 +684,14 @@ class SnowCrystalApp {
       this.updateLightScrollCue();
     });
 
+    const onOrientationChange = () => {
+      if (this.isTiltEnabled) {
+        this.tiltOrigin = null;
+      }
+    };
+    window.addEventListener('orientationchange', onOrientationChange);
+    window.screen?.orientation?.addEventListener?.('change', onOrientationChange);
+
     window.addEventListener('blur', () => {
       this.cancelCanvasDrag();
     });
@@ -693,6 +721,7 @@ class SnowCrystalApp {
     });
 
     window.addEventListener('pagehide', () => {
+      this.revokeExportObjectUrl();
       void this.wakeLock.release();
     });
 
@@ -777,6 +806,7 @@ class SnowCrystalApp {
     }
 
     const prevStepCount = this.sim.stepCount;
+    this.replayedCourseId = null;
     this.sim.setConditions(partial);
     if (this.sim.stepCount < prevStepCount) {
       this.renderer.render(this.sim);
@@ -896,6 +926,7 @@ class SnowCrystalApp {
     if (this.isExporting) return false;
     this.isSlideshowNextSoon = false;
     this.pendingConditions = null;
+    this.replayedCourseId = null;
     if (typeof conditions?.autoDriftMode === 'string') {
       this.autoDriftMode = getAutoDriftMode(conditions.autoDriftMode).id;
     }
@@ -1397,9 +1428,15 @@ class SnowCrystalApp {
       return;
     }
 
-    const normGamma = clamp(gamma - this.tiltOrigin.gamma, -TILT_CONFIG.maxDeg, TILT_CONFIG.maxDeg) / TILT_CONFIG.maxDeg;
-    const betaDelta = normalizeAngleDeltaDeg(beta - this.tiltOrigin.beta);
-    const normBeta = clamp(betaDelta, -TILT_CONFIG.maxDeg, TILT_CONFIG.maxDeg) / TILT_CONFIG.maxDeg;
+    const rawDeltaGamma = gamma - this.tiltOrigin.gamma;
+    const rawDeltaBeta = normalizeAngleDeltaDeg(beta - this.tiltOrigin.beta);
+    const { screenX, screenY } = mapTiltDeltaToScreen(
+      rawDeltaGamma,
+      rawDeltaBeta,
+      getScreenOrientationAngle()
+    );
+    const normGamma = clamp(screenX, -TILT_CONFIG.maxDeg, TILT_CONFIG.maxDeg) / TILT_CONFIG.maxDeg;
+    const normBeta = clamp(screenY, -TILT_CONFIG.maxDeg, TILT_CONFIG.maxDeg) / TILT_CONFIG.maxDeg;
     const targetAzimuth = normGamma * TILT_CONFIG.azimuthRange;
     const targetElevation = clamp(
       -normBeta * TILT_CONFIG.elevationRange,
@@ -1598,6 +1635,7 @@ class SnowCrystalApp {
     this.renderer3d = new SnowCrystalRenderer3D({
       canvas: this.glCanvas,
       onContextLost: () => this.handleGpuContextLost(),
+      onContextRestored: () => this.handleGpuContextRestored(),
     });
     return this.renderer3d.ensureContext();
   }
@@ -1611,6 +1649,16 @@ class SnowCrystalApp {
     }
     this.syncGpuRenderOverride();
     this.renderCurrentFrame();
+  }
+
+  handleGpuContextRestored() {
+    if (this.isExporting || !this.renderer3d || !this.glCanvas) return;
+    if (!this.renderer3d.supports2DGpu()) return;
+    this.isGpu2DActive = true;
+    this.syncGpuRenderOverride();
+    if (!document.hidden) {
+      this.renderCurrentFrame();
+    }
   }
 
   initGpu2DAcceleration() {
@@ -2062,22 +2110,34 @@ class SnowCrystalApp {
       autoDriftMode: this.sim.autoDriftMode,
       isAutoDriftSuspended: this.sim.isAutoDriftSuspended,
       isReplay: this.sim.replayQueue.length > 0,
+      replayCourseId: this.replayedCourseId,
       wasModifiedMidGrowth: this.sim.wasModifiedMidGrowth,
       temperature: this.sim.temperature,
       humidity: this.sim.humidity,
     });
   }
 
-  getCurrentCrystalName() {
+  resolveEffectiveDriftMode() {
+    if (this.replayedCourseId && isCourseAutoDriftMode(this.replayedCourseId)) {
+      return this.replayedCourseId;
+    }
     if (
       this.sim.autoDriftMode !== 'off' &&
       !this.sim.isAutoDriftSuspended &&
       this.sim.replayQueue.length === 0
     ) {
-      if (this.sim.autoDriftMode === 'wander') {
+      return this.sim.autoDriftMode;
+    }
+    return 'off';
+  }
+
+  getCurrentCrystalName() {
+    const effectiveDrift = this.resolveEffectiveDriftMode();
+    if (effectiveDrift !== 'off') {
+      if (effectiveDrift === 'wander') {
         return this.activePresetId === 'random' ? '一期一会結晶' : '雲の旅結晶';
       }
-      const driftMode = getAutoDriftMode(this.sim.autoDriftMode);
+      const driftMode = getAutoDriftMode(effectiveDrift);
       if (driftMode.id !== 'off') return driftMode.label;
     }
     const matched = PRESETS.find((p) => p.id === this.activePresetId);
@@ -2254,6 +2314,7 @@ class SnowCrystalApp {
       seed: this.sim.seed,
       stepCount: this.sim.stepCount,
       themeId: this.activeThemeId,
+      autoDriftMode: this.resolveEffectiveDriftMode(),
       wasModifiedMidGrowth: this.sim.wasModifiedMidGrowth,
       conditionHistory: this.sim.conditionHistory.map((h) => ({ ...h })),
       thumbnail,
@@ -2302,6 +2363,17 @@ class SnowCrystalApp {
     }
     if (this.els.resetPoseBtn) {
       this.els.resetPoseBtn.disabled = disabled;
+    }
+  }
+
+  revokeExportObjectUrl() {
+    if (this.exportUrlRevokeTimer !== null) {
+      window.clearTimeout(this.exportUrlRevokeTimer);
+      this.exportUrlRevokeTimer = null;
+    }
+    if (this.activeExportObjectUrl) {
+      URL.revokeObjectURL(this.activeExportObjectUrl);
+      this.activeExportObjectUrl = null;
     }
   }
 
@@ -2359,7 +2431,12 @@ class SnowCrystalApp {
         }
 
         const filename = buildPngFilename(exportMeta);
-        const href = typeof result === 'string' ? result : (objectUrl = URL.createObjectURL(result));
+        if (typeof result !== 'string') {
+          this.revokeExportObjectUrl();
+          objectUrl = URL.createObjectURL(result);
+          this.activeExportObjectUrl = objectUrl;
+        }
+        const href = typeof result === 'string' ? result : objectUrl;
         triggerFileDownload(href, filename);
         this.showToast(
           exportIn3D
@@ -2369,9 +2446,11 @@ class SnowCrystalApp {
       } catch {
         this.showToast('画像の書き出しに失敗しました。もう一度お試しください。');
       } finally {
-        if (objectUrl) {
-          const urlToRevoke = objectUrl;
-          window.setTimeout(() => URL.revokeObjectURL(urlToRevoke), 10000);
+        if (objectUrl && this.activeExportObjectUrl === objectUrl) {
+          this.exportUrlRevokeTimer = window.setTimeout(
+            () => this.revokeExportObjectUrl(),
+            EXPORT_URL_REVOKE_MS
+          );
         }
         this.isExporting = false;
         this.setExportControlsDisabled(false);
@@ -2401,6 +2480,10 @@ class SnowCrystalApp {
       },
       'custom'
     );
+    if (isCourseAutoDriftMode(item.autoDriftMode)) {
+      this.replayedCourseId = item.autoDriftMode;
+      this.updateStatusUI();
+    }
     this.showToast(`「${item.name}」の条件を復元しました`);
     window.scrollTo({ top: 0, behavior: 'smooth' });
   }

@@ -1,11 +1,11 @@
-import { BACKDROP_THEMES } from './presets.js?v=20261228-41';
-import { computeLightRig, MAX_LIGHT_ELEVATION } from './renderer.js?v=20261228-41';
+import { BACKDROP_THEMES } from './presets.js?v=20261228-42';
+import { computeLightRig, MAX_LIGHT_ELEVATION } from './renderer.js?v=20261228-42';
 import {
   BAKE_SURFACE_FRAGMENT_SHADER_SRC,
   FRAGMENT_SHADER_2D_SRC,
   compute2DGpuQualityConfig,
   STILL_2D_GPU_QUALITY_CONFIG,
-} from './gpu-shaders.js?v=20261228-41';
+} from './gpu-shaders.js?v=20261228-42';
 
 export { compute2DGpuQualityConfig, STILL_2D_GPU_QUALITY_CONFIG };
 
@@ -779,8 +779,9 @@ const UNIFORMS_BAKE = [
 ];
 
 export class SnowCrystalRenderer3D {
-  constructor({ onContextLost, canvas = null } = {}) {
+  constructor({ onContextLost, onContextRestored, canvas = null } = {}) {
     this.onContextLost = typeof onContextLost === 'function' ? onContextLost : null;
+    this.onContextRestored = typeof onContextRestored === 'function' ? onContextRestored : null;
     this.displayCanvas = canvas || null;
     this.isDirectCanvas = Boolean(this.displayCanvas);
     this.glCanvas = null;
@@ -828,10 +829,10 @@ export class SnowCrystalRenderer3D {
 
     this.boundContextRestored = () => {
       this.isContextLost = false;
-      this.uploadedVersion = -1;
-      this.uploadedHexVersion = -1;
-      this.bakedSurfaceVersion = -1;
       this.disposeGlResources();
+      if (this.onContextRestored) {
+        this.onContextRestored();
+      }
     };
   }
 
@@ -950,6 +951,8 @@ export class SnowCrystalRenderer3D {
     this.quadBuffer = quadBuffer;
     this.surfaceTex = surfaceTex;
     this.hexTex = hexTex;
+    this.surfaceFbo = null;
+    this.surfaceFboTex = null;
     this.uploadedVersion = -1;
     this.uploadedSize = 0;
     this.uploadedHexVersion = -1;
@@ -970,16 +973,17 @@ export class SnowCrystalRenderer3D {
   }
 
   disposeGlResources() {
-    if (!this.gl) return;
     const gl = this.gl;
-    if (this.surfaceTex) gl.deleteTexture(this.surfaceTex);
-    if (this.hexTex) gl.deleteTexture(this.hexTex);
-    if (this.surfaceFboTex) gl.deleteTexture(this.surfaceFboTex);
-    if (this.surfaceFbo) gl.deleteFramebuffer(this.surfaceFbo);
-    if (this.quadBuffer) gl.deleteBuffer(this.quadBuffer);
-    if (this.program) gl.deleteProgram(this.program);
-    if (this.program2d) gl.deleteProgram(this.program2d);
-    if (this.programBake) gl.deleteProgram(this.programBake);
+    if (gl && !gl.isContextLost()) {
+      if (this.surfaceTex) gl.deleteTexture(this.surfaceTex);
+      if (this.hexTex) gl.deleteTexture(this.hexTex);
+      if (this.surfaceFboTex) gl.deleteTexture(this.surfaceFboTex);
+      if (this.surfaceFbo) gl.deleteFramebuffer(this.surfaceFbo);
+      if (this.quadBuffer) gl.deleteBuffer(this.quadBuffer);
+      if (this.program) gl.deleteProgram(this.program);
+      if (this.program2d) gl.deleteProgram(this.program2d);
+      if (this.programBake) gl.deleteProgram(this.programBake);
+    }
     this.surfaceTex = null;
     this.hexTex = null;
     this.surfaceFboTex = null;
@@ -994,6 +998,8 @@ export class SnowCrystalRenderer3D {
     this.uniforms = null;
     this.uniforms2d = null;
     this.uniformsBake = null;
+    this.uploadedVersion = -1;
+    this.uploadedSize = 0;
     this.uploadedHexVersion = -1;
     this.uploadedHexTexSize = 0;
     this.bakedSurfaceSize = 0;
@@ -1207,6 +1213,16 @@ export class SnowCrystalRenderer3D {
       if (this.glCanvas && (this.glCanvas.width !== prevW || this.glCanvas.height !== prevH)) {
         this.glCanvas.width = prevW;
         this.glCanvas.height = prevH;
+        const shouldRedrawPreview =
+          this.isDirectCanvas &&
+          this.glCanvas === this.displayCanvas &&
+          prevW > 0 &&
+          prevH > 0 &&
+          this.gl &&
+          !this.gl.isContextLost();
+        if (shouldRedrawPreview) {
+          drawFn(prevW);
+        }
       }
     }
 

@@ -1,4 +1,4 @@
-import { PRESETS, AUTO_DRIFT_MODES } from './presets.js?v=20261228-41';
+import { PRESETS, AUTO_DRIFT_MODES } from './presets.js?v=20261228-42';
 
 export const STAMP_STORAGE_KEY = 'snow_crystal_atelier_stamps_v1';
 
@@ -148,10 +148,14 @@ export function classifyCrystalStamp({
   autoDriftMode,
   isAutoDriftSuspended,
   isReplay,
+  replayCourseId = null,
   wasModifiedMidGrowth,
   temperature,
   humidity,
 }) {
+  if (isReplay && VALID_COURSE_IDS.has(replayCourseId)) {
+    return replayCourseId;
+  }
   if (!isReplay && autoDriftMode && autoDriftMode !== 'off' && !isAutoDriftSuspended) {
     if (autoDriftMode === 'wander') return 'journey-hybrid';
     if (VALID_COURSE_IDS.has(autoDriftMode)) return autoDriftMode;

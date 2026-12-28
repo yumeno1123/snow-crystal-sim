@@ -1,4 +1,4 @@
-import { BACKDROP_THEMES } from './presets.js?v=20261228-41';
+import { BACKDROP_THEMES, AUTO_DRIFT_MODES } from './presets.js?v=20261228-42';
 
 export const STORAGE_KEY = 'snow_crystal_atelier_gallery_v1';
 const SAFE_THUMBNAIL_RE = /^data:image\/(jpeg|png|webp);base64,[A-Za-z0-9+/=]+$/;
@@ -12,6 +12,7 @@ const HUMIDITY_MAX = 100;
 const DEFAULT_HUMIDITY = 84;
 const DEFAULT_SEED = 15084;
 const VALID_THEME_IDS = new Set(BACKDROP_THEMES.map((t) => t.id));
+const VALID_DRIFT_IDS = new Set(AUTO_DRIFT_MODES.map((m) => m.id));
 const DEFAULT_THEME_ID = BACKDROP_THEMES[0].id;
 let nextGallerySeq = 0;
 
@@ -98,6 +99,7 @@ function sanitizeItem(raw) {
       : '雪の結晶';
   const thumbnail = isSafeThumbnailUrl(raw.thumbnail) ? raw.thumbnail : '';
   const themeId = VALID_THEME_IDS.has(raw.themeId) ? raw.themeId : DEFAULT_THEME_ID;
+  const autoDriftMode = VALID_DRIFT_IDS.has(raw.autoDriftMode) ? raw.autoDriftMode : 'off';
   const conditionHistory = sanitizeHistory(raw.conditionHistory);
 
   return {
@@ -111,6 +113,7 @@ function sanitizeItem(raw) {
     seed,
     stepCount,
     themeId,
+    autoDriftMode,
     wasModifiedMidGrowth: Boolean(raw.wasModifiedMidGrowth),
     conditionHistory,
     thumbnail,

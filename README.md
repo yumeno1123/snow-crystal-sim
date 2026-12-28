@@ -32,14 +32,18 @@ snow-crystal-sim/
 │   ├── main.js         # UIイベント・アニメーションループ制御
 │   ├── diagram.js      # 中谷ダイヤグラム風の2次元環境マップUI
 │   ├── simulation.js   # Gravner-Griffeath方式（1/12対称）の雪結晶成長エンジン
-│   ├── renderer.js     # 暗視野・透明氷の光学シェーディング＆高精細PNG書き出し
-│   ├── renderer3d.js   # 外部依存ゼロのWebGL両面切子氷3Dプレビュー＆3D高精細PNG書き出し
+│   ├── renderer.js     # 暗視野・透明氷の光学シェーディング＆1/12生データ生成
+│   ├── renderer3d.js   # 外部依存ゼロのWebGL 2D/3D GPU描画・高精細PNG書き出し
+│   ├── gpu-shaders.js  # 2D高精細GPU光学シェーダー＆3D表面GPUベイクシェーダー
 │   ├── presets.js      # 代表的な雪の結晶プリセット・気温説明ヘルパー
 │   ├── stamps.js       # 観測スタンプ帳（全10種）・豆知識・自動押印の保存管理
 │   ├── stamp-icons.js  # スタンプ帳用の幾何学SVG結晶アイコン生成
 │   ├── collection-ui.js # 観測スタンプ帳・豆知識・ミニ図鑑のDOM描画部品
 │   ├── sound.js        # Web Audio合成による静かな氷のサウンド（チャイム＆冬の空気音）
+│   ├── wake-lock.js    # 連続おまかせ中の画面スリープ防止（Screen Wake Lock制御）
 │   └── gallery.js      # ブラウザ内ミニ図鑑の保存・削除・元に戻す・復元
+├── tests/
+│   └── regression.test.mjs # 回帰テスト一式（Node標準テストランナー）
 ├── README.md
 └── .gitignore
 ```

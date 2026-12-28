@@ -1,4 +1,4 @@
-import { BACKDROP_THEMES } from './presets.js?v=20261228-41';
+import { BACKDROP_THEMES } from './presets.js?v=20261228-42';
 
 const TWO_INV_SQRT3 = 2 / Math.sqrt(3);
 const HIST_BINS = 64;
@@ -12,6 +12,27 @@ const BLOOM_STRENGTH_RADIAL = 0.20;
 const QUALITY_TIER_SCALES = Object.freeze([1.0, 0.72, 0.56]);
 const QUALITY_SMOOTHING = Object.freeze(['high', 'medium', 'low']);
 export const MAX_LIGHT_ELEVATION = 0.55;
+
+/**
+ * 端末の縦向き基準で届く傾き差分 (deltaGamma, deltaBeta) を
+ * 現在の画面回転角度（0 / 90 / 180 / 270°）に合わせて画面座標の左右・上下へ補正する。
+ */
+export function mapTiltDeltaToScreen(deltaGamma, deltaBeta, screenAngle = 0) {
+  const g = Number.isFinite(deltaGamma) ? deltaGamma : 0;
+  const b = Number.isFinite(deltaBeta) ? deltaBeta : 0;
+  const rawAngle = Number.isFinite(screenAngle) ? screenAngle : 0;
+  const norm = ((Math.round(rawAngle / 90) * 90) % 360 + 360) % 360;
+  if (norm === 90) {
+    return { screenX: b, screenY: -g };
+  }
+  if (norm === 180) {
+    return { screenX: -g, screenY: -b };
+  }
+  if (norm === 270) {
+    return { screenX: -b, screenY: g };
+  }
+  return { screenX: g, screenY: b };
+}
 
 // 斜光暗視野照明（主光＋反対側の補助リム光）の基準ベクトル
 const L1X = -0.58;

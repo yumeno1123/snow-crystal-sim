@@ -3369,3 +3369,248 @@ test('#50 高解像度維持高速化（3D空空間スキップ・GPU直接表�
   assert.match(mainJs, /syncGpuRenderOverride\(/);
   assert.match(mainJs, /exportHighResPngBlob2D\(/);
 });
+
+test('#51 フレッシュ視点隠れバグ監査の修正7件（GPU復帰FBO再生成・2D GPU自動復帰・書き出し中チラつき防止・横向き傾き補正・URL寿命延長・図鑑コース復元・README）が機能する', async () => {
+  const { SnowCrystalRenderer3D } = await import('../src/renderer3d.js');
+  const { mapTiltDeltaToScreen } = await import('../src/renderer.js');
+  const { classifyCrystalStamp } = await import('../src/stamps.js');
+  const { CrystalGallery, STORAGE_KEY } = await import('../src/gallery.js');
+
+  // 1 & 2 & 3. GPU喪失→復帰後のFBO/テクスチャ再生成、onContextRestored通知、PNG書き出し中プレビュー即再描画
+  await withMockCanvasDocument(async () => {
+    let contextLost = false;
+    let fboSeq = 0;
+    let texSeq = 0;
+    let lastDrawWidth = 0;
+    let toBlobCapturedWidth = 0;
+    let drawCallsDuringToBlobPending = 0;
+    const listeners = new Map();
+
+    const makeMockGl = () => ({
+      VERTEX_SHADER: 1,
+      FRAGMENT_SHADER: 2,
+      COMPILE_STATUS: 3,
+      LINK_STATUS: 4,
+      ARRAY_BUFFER: 5,
+      STATIC_DRAW: 6,
+      TEXTURE_2D: 7,
+      TEXTURE0: 8,
+      TEXTURE_WRAP_S: 9,
+      TEXTURE_WRAP_T: 10,
+      TEXTURE_MIN_FILTER: 11,
+      TEXTURE_MAG_FILTER: 12,
+      CLAMP_TO_EDGE: 13,
+      LINEAR: 14,
+      NEAREST: 15,
+      RGBA: 16,
+      UNSIGNED_BYTE: 17,
+      UNPACK_ALIGNMENT: 18,
+      UNPACK_FLIP_Y_WEBGL: 19,
+      FLOAT: 20,
+      TRIANGLE_STRIP: 21,
+      FRAMEBUFFER: 22,
+      COLOR_ATTACHMENT0: 23,
+      FRAMEBUFFER_COMPLETE: 24,
+      MAX_TEXTURE_SIZE: 25,
+      MAX_VIEWPORT_DIMS: 26,
+      MAX_RENDERBUFFER_SIZE: 27,
+      isContextLost: () => contextLost,
+      createShader: () => ({}),
+      shaderSource: () => {},
+      compileShader: () => {},
+      getShaderParameter: () => true,
+      deleteShader: () => {},
+      createProgram: () => ({}),
+      attachShader: () => {},
+      linkProgram: () => {},
+      getProgramParameter: () => true,
+      deleteProgram: () => {},
+      getAttribLocation: () => 0,
+      getUniformLocation: () => ({}),
+      createBuffer: () => ({}),
+      bindBuffer: () => {},
+      bufferData: () => {},
+      deleteBuffer: () => {},
+      createTexture: () => ({ id: ++texSeq }),
+      bindTexture: () => {},
+      activeTexture: () => {},
+      texParameteri: () => {},
+      deleteTexture: () => {},
+      createFramebuffer: () => ({ id: ++fboSeq }),
+      bindFramebuffer: () => {},
+      framebufferTexture2D: () => {},
+      checkFramebufferStatus: () => 24,
+      deleteFramebuffer: () => {},
+      pixelStorei: () => {},
+      texImage2D: () => {},
+      texSubImage2D: () => {},
+      getParameter: (p) => (p === 26 ? [4096, 4096] : 4096),
+      viewport: (_x, _y, w) => {
+        lastDrawWidth = w;
+      },
+      useProgram: () => {},
+      enableVertexAttribArray: () => {},
+      vertexAttribPointer: () => {},
+      uniform1i: () => {},
+      uniform1f: () => {},
+      uniform2f: () => {},
+      uniform3f: () => {},
+      uniform3fv: () => {},
+      uniformMatrix3fv: () => {},
+      drawArrays: () => {
+        drawCallsDuringToBlobPending++;
+      },
+    });
+
+    const mockGl = makeMockGl();
+    const glCanvas = {
+      width: 600,
+      height: 600,
+      addEventListener: (type, fn) => listeners.set(type, fn),
+      getContext: (type) => (type === 'webgl2' || type === 'webgl' ? mockGl : null),
+    };
+    const origCreateElement = globalThis.document.createElement;
+    globalThis.document.createElement = (tag) => {
+      const el = origCreateElement(tag);
+      el.toBlob = (cb) => {
+        toBlobCapturedWidth = lastDrawWidth;
+        cb({ size: 1234 });
+      };
+      return el;
+    };
+
+    const sim = new SnowCrystalSimulation(48);
+    sim.reset({ temperature: -14.5, humidity: 76, seed: 5151 });
+    sim.step(60);
+    const canvas2d = globalThis.document.createElement('canvas');
+    canvas2d.width = 600;
+    canvas2d.height = 600;
+    const renderer = new SnowCrystalRenderer(canvas2d, 160);
+    const hex = renderer.buildHexTextureData(sim);
+
+    let restoredCount = 0;
+    const r3d = new SnowCrystalRenderer3D({
+      canvas: glCanvas,
+      onContextRestored: () => {
+        restoredCount++;
+      },
+    });
+    assert.equal(r3d.render3DFromHex(canvas2d, hex, renderer.theme, { maxRenderSize: 600 }), true);
+    const oldFbo = r3d.surfaceFbo;
+    const oldFboTex = r3d.surfaceFboTex;
+    assert.ok(oldFbo && oldFboTex);
+
+    // 喪失中にensureContext()が呼ばれてthis.gl=nullになっても、復帰後に古いFBOを再利用しないこと
+    contextLost = true;
+    listeners.get('webglcontextlost')({ preventDefault: () => {} });
+    assert.equal(r3d.ensureContext(), false);
+    assert.equal(r3d.gl, null);
+
+    contextLost = false;
+    listeners.get('webglcontextrestored')();
+    assert.equal(restoredCount, 1, 'webglcontextrestored時にonContextRestoredが呼ばれること');
+    assert.equal(r3d.surfaceFbo, null, 'gl=null経由でも古いsurfaceFboが必ず破棄されること');
+    assert.equal(r3d.surfaceFboTex, null, 'gl=null経由でも古いsurfaceFboTexが必ず破棄されること');
+
+    assert.equal(r3d.render3DFromHex(canvas2d, hex, renderer.theme, { maxRenderSize: 600 }), true);
+    assert.notEqual(r3d.surfaceFbo, oldFbo, '復帰後は新しいFBOハンドルが確保されること');
+    assert.notEqual(r3d.surfaceFboTex, oldFboTex, '復帰後は新しいFBOテクスチャが確保されること');
+
+    // 直接表示キャンバスで1400px PNG書き出し時、toBlob実行前に元サイズ(600px)へ即再描画されること
+    drawCallsDuringToBlobPending = 0;
+    const exported = await r3d.exportHighResPngBlob2D(hex, renderer.theme, 1400, renderer.getViewPose());
+    assert.equal(exported.size, 1400);
+    assert.equal(glCanvas.width, 600);
+    assert.equal(toBlobCapturedWidth, 600, 'toBlob開始時点で直接表示キャンバスが元サイズで再描画済みであること');
+    assert.equal(drawCallsDuringToBlobPending, 2, '1400px書き出し＋600pxプレビュー復帰の2回描画されること');
+  });
+
+  // 4. 画面向き（0/90/180/270/-90°）に応じた傾き軸変換
+  assert.deepEqual(mapTiltDeltaToScreen(10, 20, 0), { screenX: 10, screenY: 20 });
+  assert.deepEqual(mapTiltDeltaToScreen(10, 20, 90), { screenX: 20, screenY: -10 });
+  assert.deepEqual(mapTiltDeltaToScreen(10, 20, 180), { screenX: -10, screenY: -20 });
+  assert.deepEqual(mapTiltDeltaToScreen(10, 20, 270), { screenX: -20, screenY: 10 });
+  assert.deepEqual(mapTiltDeltaToScreen(10, 20, -90), { screenX: -20, screenY: 10 });
+  assert.deepEqual(mapTiltDeltaToScreen(NaN, Infinity, NaN), { screenX: 0, screenY: 0 });
+
+  // 6. 図鑑のコース種別保存・サニタイズとリプレイ時スタンプ判定の維持
+  assert.equal(
+    classifyCrystalStamp({
+      activePresetId: 'custom',
+      autoDriftMode: 'off',
+      isAutoDriftSuspended: false,
+      isReplay: true,
+      replayCourseId: 'plate-to-dendrite',
+      wasModifiedMidGrowth: true,
+      temperature: -14.5,
+      humidity: 76,
+    }),
+    'plate-to-dendrite'
+  );
+  assert.equal(
+    classifyCrystalStamp({
+      activePresetId: 'custom',
+      autoDriftMode: 'off',
+      isAutoDriftSuspended: false,
+      isReplay: true,
+      replayCourseId: null,
+      wasModifiedMidGrowth: true,
+      temperature: -14.5,
+      humidity: 76,
+    }),
+    'journey-hybrid'
+  );
+
+  const prevWindow = globalThis.window;
+  const store = new Map();
+  globalThis.window = {
+    localStorage: {
+      getItem: (k) => (store.has(k) ? store.get(k) : null),
+      setItem: (k, v) => store.set(k, String(v)),
+      removeItem: (k) => store.delete(k),
+    },
+  };
+  try {
+    const gallery = new CrystalGallery();
+    const added = gallery.add({
+      name: '六角核→樹枝',
+      temperature: -15,
+      humidity: 84,
+      seed: 5152,
+      stepCount: 200,
+      autoDriftMode: 'plate-to-dendrite',
+      wasModifiedMidGrowth: true,
+      conditionHistory: [{ step: 30, temperature: -15, humidity: 84 }],
+      thumbnail: 'data:image/jpeg;base64,AAAA',
+    });
+    assert.equal(added.ok, true);
+    assert.equal(added.item.autoDriftMode, 'plate-to-dendrite');
+
+    const badAdded = gallery.add({
+      name: '不正コース',
+      temperature: -14,
+      humidity: 70,
+      seed: 5153,
+      stepCount: 200,
+      autoDriftMode: 'unknown-mode',
+      thumbnail: 'data:image/jpeg;base64,BBBB',
+    });
+    assert.equal(badAdded.ok, true);
+    assert.equal(badAdded.item.autoDriftMode, 'off', '未知のautoDriftModeは安全にoffへ正規化されること');
+    assert.ok(store.has(STORAGE_KEY));
+  } finally {
+    globalThis.window = prevWindow;
+  }
+
+  // 5 & 7. main.js のObjectURL 60秒解放・pagehide解放・orientationchange・README.md 契約
+  const mainJs = fs.readFileSync(path.join(ROOT_DIR, 'src/main.js'), 'utf8');
+  const readme = fs.readFileSync(path.join(ROOT_DIR, 'README.md'), 'utf8');
+  assert.match(mainJs, /handleGpuContextRestored\(/);
+  assert.match(mainJs, /addEventListener\('orientationchange'/);
+  assert.match(mainJs, /revokeExportObjectUrl\(\)/);
+  assert.match(mainJs, /60000/);
+  assert.match(mainJs, /pagehide[\s\S]*?this\.revokeExportObjectUrl\(\)/);
+  assert.match(mainJs, /this\.replayedCourseId\s*=\s*item\.autoDriftMode/);
+  assert.match(readme, /gpu-shaders\.js/);
+  assert.match(readme, /wake-lock\.js/);
+});
